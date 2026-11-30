@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { changesMessage, jirallm, markOpen, outputDir, refreshResumeTasks, unseenChanges } from './changes.mjs';
+import { interruptedWatches, watchesContext } from './watches.mjs';
 
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SESSION_ID = /^[\w-]{1,100}$/;
@@ -81,6 +82,34 @@ function restoreSessionKeys() {
     if (keys.length) writeFileSync(file, keys.slice(-MAX_RECOVERED_KEYS).join('\n'));
   } catch {
     // Without keys the session just gets other tickets' changes as one line.
+  }
+}
+
+/**
+ * A new Claude Code process for this session (startup or resume, not compact/clear, which keep the process
+ * and its background tasks) records its start in `<id>.run`. On a resume, the background watches started
+ * since the previous run's start that never ended were stopped with that process (watches.mjs).
+ */
+function stoppedWatches() {
+  if (input.source !== 'startup' && input.source !== 'resume') return [];
+  const file = path.join(sessionsDir, `${session}.run`);
+  let since;
+  try {
+    if (existsSync(file)) since = Number(readFileSync(file, 'utf8').trim());
+  } catch {
+    // Then the last day of the transcript counts.
+  }
+  try {
+    mkdirSync(sessionsDir, { recursive: true });
+    writeFileSync(file, String(Date.now()));
+  } catch {
+    // The next resume falls back to the last day.
+  }
+  if (input.source !== 'resume') return [];
+  try {
+    return interruptedWatches(input.transcript_path, since);
+  } catch {
+    return [];
   }
 }
 
@@ -154,6 +183,9 @@ if (!versionOut) {
         `\`jirallm ui\`, recorded automatically; no need to mention it or acknowledge it.`
     );
   }
+  const watches = session ? stoppedWatches() : [];
+  const watchesNote = watchesContext(watches);
+  if (watchesNote) parts.push(watchesNote);
   const keys = input.source === 'compact' ? sessionKeys() : [];
   if (keys.length) {
     const cards = jirallm(['state', ...keys, '--notes', '--output-dir', outputDir], 10000);
@@ -165,7 +197,12 @@ if (!versionOut) {
       );
     }
   }
-  const message = [updateLine, changes && changesMessage(changes), keys.length && `🗂 jirallm: state of ${keys.join(', ')} re-added after compaction`]
+  const message = [
+    updateLine,
+    changes && changesMessage(changes),
+    keys.length && `🗂 jirallm: state of ${keys.join(', ')} re-added after compaction`,
+    watches.length && `⏯ jirallm: ${watches.length} background watch${watches.length === 1 ? '' : 'es'} stopped at close; Claude restarts the ones still needed with its next answer`,
+  ]
     .filter(Boolean)
     .join(' · ');
   if (parts.length || message) {
