@@ -1007,6 +1007,15 @@ export function concerns(line: string, keys: string[]): boolean {
   });
 }
 
+/** The text of the session's deliveries Claude acted on (its read receipt), to tell what it really got. */
+function acknowledgedText(outputDir: string, session: string): string {
+  const acked = readAck(outputDir, session)?.n ?? 0;
+  return readDeliveries(outputDir, session)
+    .filter((d) => d.n <= acked)
+    .map((d) => d.text)
+    .join('\n');
+}
+
 /**
  * The change report for one Claude Code session, focused on its tickets. Changes to other tickets
  * do not interrupt it: the monitor (pushOnly) skips them, and a prompt or session start lists them
@@ -1028,6 +1037,7 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
   const last = entries[entries.length - 1]!.stamp;
 
   const read = readBySession(outputDir, session);
+  const delivered = focus.pushOnly ? '' : acknowledgedText(outputDir, session);
   const mine = new Map<string, string>();
   const others = new Map<string, true>();
   for (const e of entries) {
@@ -1036,8 +1046,10 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
       if (read.has(`${e.stamp}\t${l}`)) continue;
       const item = l.slice(2).split(':')[0]!;
       if (concerns(l, focus.keys)) {
-        // Already pushed by the monitor: the prompt does not repeat it.
-        if (!focus.pushOnly && e.stamp <= pushed) continue;
+        // Already pushed by the monitor and read in the session: the prompt does not repeat it. The pushed
+        // marker alone is not proof: it once moved past a PR push the session never got (VS Code closing
+        // with the monitor's report unread), and the resumed session then skipped it.
+        if (!focus.pushOnly && e.stamp <= pushed && delivered.includes(`${l} (${e.stamp})`)) continue;
         mine.delete(item);
         mine.set(item, `${l} (${e.stamp})`);
       } else if (!focus.pushOnly) {

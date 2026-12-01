@@ -178,4 +178,11 @@ describe('describePrChange', () => {
     expect(describePrChange(snap(), snap({ reviews: { linh: 'APPROVED@t' } }))).toContain('linh reviewed: APPROVED');
     expect(describePrChange(snap(), snap({ awaiting: 2, comments: 1 }))).toBe('PR #7 (ZOD-1): 2 new review thread(s)/repl(ies) awaiting me; 1 new comment(s) — jirallm pr-status 7');
   });
+
+  it("names the author's push on a PR I review, not only its CI", () => {
+    const line = describePrChange(snap({ reviewing: true }), snap({ reviewing: true, head: '4ab2c5a86eed' }));
+    expect(line).toContain('author pushed (head now 4ab2c5a');
+    expect(line).toContain('CI green');
+    expect(describePrChange(snap(), snap({ head: '4ab2c5a86eed' }))).not.toContain('author pushed');
+  });
 });

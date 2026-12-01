@@ -269,6 +269,8 @@ export function describePrChange(prev: PrSnapshot | undefined, cur: PrSnapshot):
     if (cur.awaiting) parts.push(cur.reviewing ? `${cur.awaiting} repl(ies) to my review` : `${cur.awaiting} review thread(s) awaiting me`);
     return parts.length ? `${label}: ${parts.join('; ')} — jirallm pr-status ${cur.number}` : undefined;
   }
+  // On a PR I review, the author's push (new commits, a rebase) is the news: "CI green" alone hid it.
+  if (cur.reviewing && prev.head && cur.head && prev.head !== cur.head) parts.push(`author pushed (head now ${cur.head.slice(0, 7)}; \`git range-diff\` shows what changed)`);
   const newFails = cur.failed.filter((f) => prev.head !== cur.head || !prev.failed.includes(f));
   if (newFails.length) parts.push(`CI failed: ${newFails.join(', ')}`);
   else if (settled && !cur.failed.length && (prev.failed.length || (prev.pending > 0 && prev.head === cur.head) || prev.head !== cur.head)) parts.push('CI green');

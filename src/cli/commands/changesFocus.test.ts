@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { changesReport, concerns } from './watch.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { changesReport, concerns, tagDelivery } from './watch.js';
 
 let dir: string;
 const log = (entries: Array<[string, string[]]>) =>
@@ -15,6 +15,8 @@ beforeEach(() => {
     ['2026-11-11 09:33', ['- PR #3198 (ZOD-4001): copilot reviewed: COMMENTED — jirallm pr-status 3198', '- slack/c0-1: 1 new reply in "ZOD-4082 resend"']],
   ]);
 });
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('concerns', () => {
   it('matches whole keys only', () => {
@@ -66,14 +68,23 @@ describe('changes focused on a session', () => {
   });
 
   it('lets the monitor push only the session tickets, once, without repeating them on the next prompt', () => {
-    const pushed = changesReport(dir, true, 20, 's3', { keys: ['ZOD-4001'], pushOnly: true })!;
+    const pushed = tagDelivery(dir, 's3', 'monitor', changesReport(dir, true, 20, 's3', { keys: ['ZOD-4001'], pushOnly: true }))!;
     expect(pushed).toContain('- ZOD-4001: status');
     expect(pushed).toContain('PR #3198');
     expect(pushed).not.toContain('Other changes');
     expect(changesReport(dir, true, 20, 's3', { keys: ['ZOD-4001'], pushOnly: true })).toBeNull();
+    // Claude acted after the delivery (the PostToolUse/Stop hooks write the receipt).
+    writeFileSync(path.join(dir, '.changes.seen.d', 's3.acked'), JSON.stringify({ n: 1, at: '2026-11-11T09:40:00Z' }));
     const prompt = changesReport(dir, true, 20, 's3', { keys: ['ZOD-4001'] })!;
     expect(prompt).not.toContain('Changes to this session');
     expect(prompt).toContain('Other changes, not this session\'s tickets (only on request: `jirallm changes`): ZOD-4082, a Slack thread');
+  });
+
+  it('hands a pushed change to the next prompt when the session never read it (closed before its report arrived)', () => {
+    tagDelivery(dir, 's5', 'monitor', changesReport(dir, true, 20, 's5', { keys: ['ZOD-4001'], pushOnly: true }));
+    const prompt = changesReport(dir, true, 20, 's5', { keys: ['ZOD-4001'] })!;
+    expect(prompt).toContain('Changes to this session');
+    expect(prompt).toContain('PR #3198');
   });
 
   it('pushes nothing for a session without tickets', () => {

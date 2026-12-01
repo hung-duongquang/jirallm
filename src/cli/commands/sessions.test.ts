@@ -14,8 +14,9 @@ describe('claudeSessions', () => {
     writeFileSync(path.join(tmp, 'abc.title'), 'Fix the ION mock');
     tagDelivery(dir, 'abc', 'monitor', changesReport(dir, false, 20, 'abc', { keys: ['ZOD-1'], pushOnly: true }));
     writeFileSync(path.join(dir, 'CHANGES.md'), '\n## 2026-11-12 10:00\n\n- PR #12 (ZOD-1): CI failed\n\n## 2026-11-12 10:05\n\n- ZOD-1: Comments changed\n');
-    tagDelivery(dir, 'abc', 'prompt', changesReport(dir, true, 20, 'abc', { keys: ['ZOD-1'] }));
+    // Claude read the monitor's delivery before the next prompt, so the prompt does not repeat it.
     writeFileSync(path.join(dir, '.changes.seen.d', 'abc.acked'), JSON.stringify({ n: 1, at: new Date().toISOString(), reply: 'Fixing CI' }));
+    tagDelivery(dir, 'abc', 'prompt', changesReport(dir, true, 20, 'abc', { keys: ['ZOD-1'] }));
 
     const [s, ...rest] = claudeSessions(dir, 7, tmp);
     expect(rest).toEqual([]);
