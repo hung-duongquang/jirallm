@@ -115,6 +115,13 @@ describe('prompt hook', () => {
     expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
   });
 
+  it('follows nothing a prompt about another session (named by id) links', () => {
+    const { sessions, env } = workspace();
+    promptHook(env, 'I had to notify `469bd1fc-15d0-4c86-bca1-5ced0eb1d3b1` https://ws.slack.com/archives/C1/p1700000000000001 about ZOD-1');
+    expect(existsSync(path.join(sessions, 's1.follow'))).toBe(false);
+    expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
+  });
+
   it('follows a GitHub Actions run linked in the prompt', () => {
     const { sessions, env } = workspace();
     promptHook(env, 'watch https://github.com/o/aws/actions/runs/44 until it is deployed');
