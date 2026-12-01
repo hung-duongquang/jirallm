@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { changesReport, concerns, newMessagesQuote, tagDelivery } from './watch.js';
+import { appendChanges, changesReport, concerns, newMessagesQuote, tagDelivery } from './watch.js';
 
 let dir: string;
 const log = (entries: Array<[string, string[]]>) =>
@@ -100,6 +100,17 @@ describe('changes focused on a session', () => {
 
   it('pushes nothing for a session without tickets', () => {
     expect(changesReport(dir, true, 20, 's4', { keys: [], pushOnly: true })).toBeNull();
+  });
+});
+
+describe('appendChanges', () => {
+  it('stamps an entry after every one above it, so a monitor already past them still pushes it', () => {
+    log([['2026-11-11 09:33:06', ['- slack/c0-1: 1 new reply in "ZOD-4082 resend"']]]);
+    expect(changesReport(dir, true, 20, 's8', { keys: ['ZOD-4082'], pushOnly: true })).toContain('slack/c0-1');
+    // A poll that started at 09:33:01 finishes after the 09:33:06 entry was written.
+    const stamp = appendChanges(dir, ['ZOD-4082: Comments changed'], new Date(2026, 10, 11, 9, 33, 1));
+    expect(stamp).toBe('2026-11-11 09:33:07');
+    expect(changesReport(dir, true, 20, 's8', { keys: ['ZOD-4082'], pushOnly: true })).toContain('- ZOD-4082: Comments changed');
   });
 });
 

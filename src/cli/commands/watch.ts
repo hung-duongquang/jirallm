@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { listOrgs, loadProfile, type ResolvedProfile } from '../../lib/config.js';
@@ -740,6 +740,43 @@ export function unseenCount(outputDir: string, session?: string): number {
   return items.size;
 }
 
+/**
+ * Appends one `## <stamp>` entry to CHANGES.md, stamped when it is written and later than every entry
+ * before it. Readers skip entries up to a marker stamp, so a stamp older than the one above it hides
+ * its entry: a 6 s watch poll stamped at its start once landed below a `jirallm slack` entry written
+ * meanwhile, and the monitor, already past that one, never pushed a reply on the session's ticket.
+ */
+export function appendChanges(outputDir: string, lines: string[], now = new Date()): string {
+  const file = path.join(outputDir, CHANGES_FILE);
+  mkdirSync(outputDir, { recursive: true });
+  let stamp = now.toLocaleString('sv-SE').slice(0, 19);
+  const last = lastStamp(file);
+  if (last && stamp <= last) {
+    const ms = new Date(last.replace(' ', 'T')).getTime();
+    if (Number.isFinite(ms)) stamp = new Date(ms + 1000).toLocaleString('sv-SE').slice(0, 19);
+  }
+  appendFileSync(file, `\n## ${stamp}\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`);
+  return stamp;
+}
+
+/** The stamp of the last CHANGES.md entry, read from its tail only. */
+function lastStamp(file: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, 64 * 1024);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    const all = [...buf.toString('utf8').matchAll(/^## (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s*$/gm)];
+    return all.at(-1)?.[1];
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Splits CHANGES.md into its `## <stamp>` entries, oldest first. */
 export function changeEntries(md: string): { stamp: string; lines: string[] }[] {
   return md.split(/^## /m).slice(1).map((part) => {
@@ -766,9 +803,7 @@ function readBySession(outputDir: string, session: string | undefined): Set<stri
  * `readBy`, that session read the change itself: it is not handed to it again.
  */
 export function logChanges(outputDir: string, lines: string[], readBy?: string, now = new Date()): string {
-  const stamp = now.toLocaleString('sv-SE').slice(0, 19);
-  mkdirSync(outputDir, { recursive: true });
-  appendFileSync(path.join(outputDir, CHANGES_FILE), `\n## ${stamp}\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`);
+  const stamp = appendChanges(outputDir, lines, now);
   if (readBy) {
     const file = readByPath(outputDir, readBy);
     mkdirSync(path.dirname(file), { recursive: true });
@@ -1249,8 +1284,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       const lines = real.map((c) => c.line);
       console.log(`${stamp} ${lines.length} change(s):\n${lines.map((l) => `  ${l}`).join('\n')}`);
       if (!opts.dryRun) {
-        mkdirSync(outputDir, { recursive: true });
-        appendFileSync(path.join(outputDir, CHANGES_FILE), `\n## ${stamp}\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`);
+        appendChanges(outputDir, lines);
         if (opts.notify) toast(lines.length === 1 ? 'jirallm' : `jirallm: ${lines.length} changes`, lines, real.find((c) => c.url)?.url);
       }
     }
