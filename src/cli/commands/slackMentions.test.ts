@@ -30,7 +30,7 @@ function client(matches: SlackSearchMatch[], queries: string[] = []) {
     const body =
       method === 'auth.test' ? { ok: true, user_id: 'UME' }
       : method === 'search.messages' ? { ok: true, messages: { total: matches.length, matches } }
-      : method === 'conversations.replies' ? { ok: true, messages: [{ ts: matches[0]!.ts, user: 'U2', text: matches[0]!.text }] }
+      : method === 'conversations.replies' ? { ok: true, messages: [((t) => ({ ts: t, user: 'U2', text: matches.find((m) => m.ts === t)?.text ?? '' }))(new URLSearchParams(String(init?.body ?? '')).get('ts') ?? matches[0]!.ts)] }
       : method === 'conversations.history' ? { ok: true, messages: [] }
       : { ok: true, channel: { name: 'dev' }, user: { real_name: 'Trang' } };
     return new Response(JSON.stringify(body));
@@ -54,7 +54,7 @@ describe('slack mentions of the running sessions\' tickets', () => {
     const queries: string[] = [];
     const matches: SlackSearchMatch[] = [
       { ts: t, user: 'U2', username: 'trang', text: '<https://j/browse/ZOD-1|j/browse/ZOD-1> , do not merge', permalink: link(t), channel: { id: 'C1', is_mpim: true } },
-      // My own message and one from before the last day are skipped.
+      // My own message (one Claude drafted and I posted) is followed silently; one from before the last day is skipped.
       { ts: ts('2026-11-17T09:00:00Z'), user: 'UME', text: 'ZOD-1 update', permalink: link(ts('2026-11-17T09:00:00Z')) },
       { ts: ts('2026-11-15T09:00:00Z'), user: 'U2', text: 'ZOD-1 old', permalink: link(ts('2026-11-15T09:00:00Z')) },
     ];
@@ -63,7 +63,9 @@ describe('slack mentions of the running sessions\' tickets', () => {
     const dir = threadDirOf(link(t));
     expect(changes).toEqual([{ line: `slack/${dir}: new message about ZOD-1 from trang in a DM: "j/browse/ZOD-1 , do not merge"`, url: link(t) }]);
     expect(existsSync(path.join(outputDir, 'slack', dir, 'thread.md'))).toBe(true);
-    expect(readFileSync(path.join(sessionsDir, 's1.follow'), 'utf8')).toBe(`slack/${dir}\n`);
+    const mine = threadDirOf(link(ts('2026-11-17T09:00:00Z')));
+    expect(readFileSync(path.join(sessionsDir, 's1.follow'), 'utf8')).toBe(`slack/${mine}\nslack/${dir}\n`);
+    expect(existsSync(path.join(outputDir, 'slack', mine, 'thread.md'))).toBe(true);
 
     // The next round asks from the last message on and reports nothing again.
     expect(await slackMentionChanges(outputDir, client(matches), { sessionsDir, now: NOW + 300_000 })).toEqual([]);

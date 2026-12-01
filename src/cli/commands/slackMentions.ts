@@ -64,7 +64,8 @@ const oneLine = (text: string) => {
 
 /**
  * One round: for each key of a running session, Slack messages since the last round (the first time:
- * the last 24 h), not written by the token's own user. A message in a thread that is already exported
+ * the last 24 h). The user's own (often one Claude drafted) is not reported, but its thread is followed
+ * so its replies reach the session. A message in a thread that is already exported
  * is left to `slackChanges` (it reports the thread's new replies); the session only starts following it.
  */
 export async function slackMentionChanges(
@@ -95,16 +96,35 @@ export async function slackMentionChanges(
       changes.push({ line: `slack search ${key}: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`, error: true });
       break;
     }
-    const fresh = matches.filter((m) => Number(m.ts) > since && m.user !== me && m.permalink).sort((a, b) => Number(a.ts) - Number(b.ts));
+    const fresh = matches.filter((m) => Number(m.ts) > since && m.permalink).sort((a, b) => Number(a.ts) - Number(b.ts));
     const threads = new Map<string, SlackSearchMatch>();
+    // Threads where every new message is the user's own (often a message Claude drafted and the user
+    // posted): followed and exported silently, so the replies to it reach the session.
+    const ownOnly = new Set<string>();
     for (const m of fresh) {
       try {
-        if (!threads.has(threadDirOf(m.permalink))) threads.set(threadDirOf(m.permalink), m);
+        const dir = threadDirOf(m.permalink);
+        const prev = threads.get(dir);
+        if (!prev || (prev.user === me && m.user !== me)) threads.set(dir, m);
+        if (m.user === me && (!prev || ownOnly.has(dir))) ownOnly.add(dir);
+        else ownOnly.delete(dir);
       } catch {
         // Not a message link (a file share): skipped.
       }
     }
     for (const [dir, m] of threads) {
+      if (ownOnly.has(dir)) {
+        if (opts.dryRun) continue;
+        follow(sessionsDir, sessions, `slack/${dir}`);
+        if (!existsSync(path.join(outputDir, 'slack', dir, 'thread.md'))) {
+          try {
+            await exportSlackThread(m.permalink, { outputDir, client });
+          } catch {
+            // Followed anyway: the thread's replies are exported with its next change.
+          }
+        }
+        continue;
+      }
       const item = `slack/${dir}`;
       const exported = existsSync(path.join(outputDir, 'slack', dir, 'thread.md'));
       if (opts.dryRun) {

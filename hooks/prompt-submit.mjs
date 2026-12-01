@@ -76,7 +76,10 @@ function newTicketKeys(prompt, sessionId, direct = false) {
   if (!sessionId || !/^[\w-]+$/.test(sessionId)) return [];
   const projects = exportedProjects();
   const hasFolder = (k) => existsSync(path.join(outputDir, k.toLowerCase()));
-  const keys = [...new Set([...(prompt.match(new RegExp(ISSUE_KEY, 'g')) ?? []), ...prTicketKeys(prompt)])].filter(
+  // Typed in lower case too ("tester say to merge zod-4310"): that session once followed none of its
+  // ticket's changes (CI, review, the message the user posted about it).
+  const typed = (prompt.match(new RegExp(ISSUE_KEY.source, 'gi')) ?? []).map((k) => k.toUpperCase());
+  const keys = [...new Set([...typed, ...prTicketKeys(prompt)])].filter(
     (k) => hasFolder(k) || projects.has(k.split('-')[0].toLowerCase())
   );
   if (!keys.length) return [];

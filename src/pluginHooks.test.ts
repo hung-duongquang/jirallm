@@ -54,6 +54,12 @@ describe('prompt hook', () => {
     expect(readFileSync(path.join(sessions, 's1.keys'), 'utf8')).toBe('ZOD-1');
   });
 
+  it('takes a ticket key typed in lower case, only of a project with exported tickets', () => {
+    const { sessions, env } = workspace();
+    promptHook(env, 'tester say to merge zod-1, the file is utf-8');
+    expect(readFileSync(path.join(sessions, 's1.keys'), 'utf8')).toBe('ZOD-1');
+  });
+
   it('follows the PR and ticket an exported Slack thread names, not those of channel messages outside it', () => {
     const { project, sessions, env } = workspace();
     const dir = path.join(project, 'jira-export', 'slack', 'c1-1700000000000001');
