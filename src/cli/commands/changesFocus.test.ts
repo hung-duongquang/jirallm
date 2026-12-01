@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { changesReport, concerns, tagDelivery } from './watch.js';
+import { changesReport, concerns, newMessagesQuote, tagDelivery } from './watch.js';
 
 let dir: string;
 const log = (entries: Array<[string, string[]]>) =>
@@ -87,7 +87,35 @@ describe('changes focused on a session', () => {
     expect(prompt).toContain('PR #3198');
   });
 
+  it("does not wake a session for the user's own Slack activity, but hands it to the next prompt", () => {
+    log([
+      ['2026-11-12 10:31', ['- slack/c0-1: 1 new reply (all by me) in "ZOD-4082 resend" — new: Hung: "done, merged"']],
+      ['2026-11-12 10:32', ['- slack/c0-2: 1 new reply in "deploy" — new: Trang: "can you check ZOD-4001?"']],
+    ]);
+    expect(changesReport(dir, true, 20, 's6', { keys: ['slack/c0-1'], pushOnly: true })).toBeNull();
+    expect(changesReport(dir, true, 20, 's6', { keys: ['slack/c0-1'] })).toContain('done, merged');
+    // A ticket named only in a quoted reply does not make the thread that ticket's.
+    expect(changesReport(dir, true, 20, 's7', { keys: ['ZOD-4001'], pushOnly: true })).toBeNull();
+  });
+
   it('pushes nothing for a session without tickets', () => {
     expect(changesReport(dir, true, 20, 's4', { keys: [], pushOnly: true })).toBeNull();
+  });
+});
+
+describe('newMessagesQuote', () => {
+  it('quotes the replies an export marked new, short, newest last, without the channel part', () => {
+    const md = [
+      '---', 'slack:', '  title: "x"', '---', '# x', '',
+      '## Hung Duong Quang · 2026-11-26 13:56', '', 'old one', '',
+      '## Anne Erdtsieck · 2026-11-26 14:44 (new)', '', 'Granted.', '![image](F1-image.png)', '',
+      '## Koen Ekelschot · 2026-11-26 15:40 (edited) (new)', '', `${'long '.repeat(80)}`, '',
+      '# In the channel, outside the thread', '', '## Linh · 2026-11-26 16:00 (new)', '', 'unrelated',
+    ].join('\n');
+    const q = newMessagesQuote(md);
+    expect(q.startsWith('Anne: "Granted." · Koen: "long long')).toBe(true);
+    expect(q).toContain('…"');
+    expect(q).not.toContain('unrelated');
+    expect(newMessagesQuote('## A · t\n\nold')).toBe('');
   });
 });

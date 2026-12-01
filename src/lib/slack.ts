@@ -357,6 +357,17 @@ export class SlackClient {
     }
   }
 
+  private self: Promise<string> | undefined;
+
+  /** The Slack user id of the token's owner (auth.test, once per client); '' when unknown. */
+  selfId(): Promise<string> {
+    this.self ??= this.call<{ user_id?: string }>('auth.test', {}).then(
+      (r) => r.user_id ?? '',
+      () => ''
+    );
+    return this.self;
+  }
+
   async userName(id: string): Promise<string> {
     const cached = this.names.get(id);
     if (cached) return cached;

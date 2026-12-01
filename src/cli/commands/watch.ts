@@ -607,13 +607,20 @@ export async function slackChanges(
       }
       const exported = await exportSlackThread(t.url, { outputDir, client: slack });
       const n = fresh ? exported.newReplies || fresh : 0;
+      // Only the user's own replies and reactions (often posted by Claude itself): no session is woken
+      // for them (MINE_MARK), they come with the next prompt.
+      const me = await slack.selfId();
+      const freshAuthors = messages.filter((m) => Number(m.ts) > Number(t.lastTs)).map((m) => m.user ?? '');
+      const mine = !!me && !edited && !deleted && [...freshAuthors, ...reacted.map((k) => k.split('|')[2] ?? '')].every((u) => u === me);
       const what = [
         n ? `${n} new repl${n === 1 ? 'y' : 'ies'}` : '',
         edited ? `${edited} message${edited === 1 ? '' : 's'} edited` : '',
         deleted ? `${deleted} message${deleted === 1 ? '' : 's'} deleted` : '',
         reacted.length ? await reactionsLine(reacted, slack) : '',
       ].filter(Boolean).join(', ');
-      changes.push({ line: `slack/${t.dir}: ${what} in "${exported.title}"`, url: t.url });
+      // The new replies themselves, so a session need not read the whole thread.md to know what was said.
+      const said = n ? newMessagesQuote(readFileSync(t.file, 'utf8')) : '';
+      changes.push({ line: `slack/${t.dir}: ${what}${mine ? MINE_MARK : ''} in "${exported.title}"${said ? `${SAID} ${said}` : ''}`, url: t.url });
     } catch (err) {
       const msg = String(err instanceof Error ? err.message : err).split('\n')[0];
       // Rate limited: the rest waits for the next run, longest-unchecked first, so nothing is lost and
@@ -624,6 +631,32 @@ export async function slackChanges(
     }
   }
   return changes;
+}
+
+/** In a Slack change line: everything new is the user's own (the monitor does not push it). */
+export const MINE_MARK = ' (all by me)';
+/** In a Slack change line: what follows quotes the new replies (not matched against ticket keys). */
+export const SAID = ' — new:';
+const QUOTE_MAX = 280;
+const QUOTES_MAX = 3;
+
+/** `Trang: "…" · Linh: "…"` from the messages an export marked "(new)", newest last; '' when none. */
+export function newMessagesQuote(md: string): string {
+  const thread = md.split(/^# In the channel, outside the thread/m)[0]!;
+  const quotes: string[] = [];
+  for (const section of thread.split(/^## /m).slice(1)) {
+    const [head = '', ...body] = section.split('\n');
+    if (!/\(new\)\s*$/.test(head)) continue;
+    const author = head.split(' · ')[0]!.trim().split(' ')[0]!;
+    const text = body
+      .filter((l) => !/^!\[|^\s*$|^\[.*\]\(.*\)$/.test(l))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    quotes.push(`${author}: "${text.length > QUOTE_MAX ? `${text.slice(0, QUOTE_MAX)}…` : text || '(attachment)'}"`);
+  }
+  const shown = quotes.slice(-QUOTES_MAX);
+  return (quotes.length > shown.length ? `(+${quotes.length - shown.length} earlier) ` : '') + shown.join(' · ');
 }
 
 const SLACK_CHECKED_FILE = '.slack-checked.json';
@@ -990,7 +1023,9 @@ function followedNames(keys: string[]): string {
 }
 
 /** True when a change line names one of the keys (a ticket, its PR "(KEY)", a Slack thread title). */
-export function concerns(line: string, keys: string[]): boolean {
+export function concerns(full: string, keys: string[]): boolean {
+  // A ticket named in a quoted reply does not make the thread that ticket's.
+  const line = full.split(SAID)[0]!;
   return keys.some((k) => {
     // A PR the session named ("pr/12") matches its change lines ("PR #12 (ZOD-1): …").
     const pr = /^pr\/(\d+)$/i.exec(k)?.[1];
@@ -1045,6 +1080,8 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
       // The session read this change itself (`jirallm slack <url>` in it): not handed to it again.
       if (read.has(`${e.stamp}\t${l}`)) continue;
       const item = l.slice(2).split(':')[0]!;
+      // The user's own Slack replies and reactions wake no session: they come with its next prompt.
+      if (focus.pushOnly && l.startsWith('- slack/') && l.split(SAID)[0]!.includes(`${MINE_MARK} in "`)) continue;
       if (concerns(l, focus.keys)) {
         // Already pushed by the monitor and read in the session: the prompt does not repeat it. The pushed
         // marker alone is not proof: it once moved past a PR push the session never got (VS Code closing
