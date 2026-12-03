@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendChanges, changesReport, concerns, newMessagesQuote, ownRepliesOnly, tagDelivery } from './watch.js';
+import { RUN_ON_BATTERY_PS } from './watchTask.js';
 
 let dir: string;
 const log = (entries: Array<[string, string[]]>) =>
@@ -120,6 +121,15 @@ describe('appendChanges', () => {
     const stamp = appendChanges(dir, ['ZOD-4082: Comments changed'], new Date(2026, 10, 11, 9, 33, 1));
     expect(stamp).toBe('2026-11-11 09:33:07');
     expect(changesReport(dir, true, 20, 's8', { keys: ['ZOD-4082'], pushOnly: true })).toContain('- ZOD-4082: Comments changed');
+  });
+});
+
+describe('the scheduled watch on a laptop', () => {
+  it('is allowed to start and keep running on battery, changing only a task that is not', () => {
+    expect(RUN_ON_BATTERY_PS).toContain("Get-ScheduledTask -TaskName 'jirallm watch'");
+    expect(RUN_ON_BATTERY_PS).toContain('DisallowStartIfOnBatteries = $false');
+    expect(RUN_ON_BATTERY_PS).toContain('StopIfGoingOnBatteries = $false');
+    expect(RUN_ON_BATTERY_PS).toMatch(/if \(\$t\.Settings\.DisallowStartIfOnBatteries -or \$t\.Settings\.StopIfGoingOnBatteries\)/);
   });
 });
 

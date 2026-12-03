@@ -15,6 +15,7 @@ import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
 import { slackTagChanges, type SlackTag } from './slackTags.js';
+import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { extensionAvailable, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 
 export type WatchOptions = {
@@ -50,7 +51,6 @@ const SESSION_SEEN_DIR = '.changes.seen.d';
 /** ISO time of the last finished `watch` run, plus an error count (the status line shows whether the watcher is alive). */
 export const WATCH_AT_MARKER = '.watch.at';
 const SESSION_MARKER_DAYS = 30;
-const TASK_NAME = 'jirallm watch';
 const PRS_FILE = '.prs.json';
 const JIRA_MARKER = '.watch.jira-at';
 const SLACK_MARKER = '.watch.slack-at';
@@ -1190,6 +1190,7 @@ function install(opts: WatchOptions, outputDir: string): void {
     `@echo off\r\ncd /d ${quote(process.cwd())}\r\n${quote(process.execPath)} ${quote(process.argv[1])} ${args.map(quote).join(' ')} >> ${quote(log)} 2>&1\r\n`
   );
   execFileSync('schtasks', ['/Create', '/F', '/SC', 'MINUTE', '/MO', String(minutes), '/TN', TASK_NAME, '/TR', `conhost.exe --headless ${quote(script)}`], { stdio: 'inherit' });
+  runOnBattery();
   console.log(`✓ "${TASK_NAME}" runs every ${minutes} min; changes go to ${path.join(outputDir, CHANGES_FILE)}, output to ${log}`);
 }
 

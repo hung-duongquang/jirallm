@@ -7,6 +7,7 @@ import { confirm, intro, isCancel, note, outro } from '@clack/prompts';
 import { detectJsPackageManagerFromUserAgent } from '../../lib/platform.js';
 import { runInteractive } from '../../lib/runCommand.js';
 import { fetchLatestVersion, isNewer, RELEASE_SOURCE } from '../updateCheck.js';
+import { runOnBattery } from './watchTask.js';
 
 export { fetchLatestVersion };
 
@@ -182,5 +183,6 @@ export async function runUpgrade(opts: UpgradeOpts = {}): Promise<void> {
     process.exit(code);
   }
   await upgradePlugin();
+  if (runOnBattery()) console.log('The scheduled "jirallm watch" now also runs on battery.');
   outro(`Upgrade complete. Running Claude Code sessions use the new hooks from their next prompt (sessions started before 0.56.0 need one restart); \`${name} --version\` shows the CLI's version.`);
 }

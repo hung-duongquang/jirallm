@@ -10,6 +10,9 @@ vi.mock('../../lib/runCommand.js', async (importOriginal) => ({
   runInteractive: runInteractiveMock,
 }));
 
+// Not the real scheduled task of the machine running the tests.
+vi.mock('./watchTask.js', () => ({ runOnBattery: () => false }));
+
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
   outro: vi.fn(),
