@@ -162,10 +162,16 @@ describe('monitor', () => {
       for (let i = 0; i < 50 && !existsSync(path.join(sessions, 'ours.monitor')); i++) await new Promise((r) => setTimeout(r, 100));
       expect(readFileSync(path.join(sessions, 'ours.monitor'), 'utf8')).toBe(String(monitor.pid));
       expect(existsSync(path.join(sessions, 'theirs.monitor'))).toBe(false);
+
+      // `/clear` in our process: a new id. The monitor serves it and no longer claims the cleared one.
+      start('cleared', '111', 0);
+      for (let i = 0; i < 80 && !existsSync(path.join(sessions, 'cleared.monitor')); i++) await new Promise((r) => setTimeout(r, 100));
+      expect(readFileSync(path.join(sessions, 'cleared.monitor'), 'utf8')).toBe(String(monitor.pid));
+      expect(existsSync(path.join(sessions, 'ours.monitor'))).toBe(false);
     } finally {
       monitor.kill();
     }
-  });
+  }, 20_000);
 });
 
 describe('Claude Desktop (runs hooks, starts no plugin monitors)', () => {

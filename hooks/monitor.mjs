@@ -99,6 +99,15 @@ function claimOwn(id) {
   }
 }
 
+/** Drops this monitor's claim on a session it no longer serves (another process's claim stays). */
+function releaseOwn(id) {
+  try {
+    if (readFileSync(claimFile(id), 'utf8').trim() === String(process.pid)) unlinkSync(claimFile(id));
+  } catch {
+    // Not claimed (any more).
+  }
+}
+
 /** Session handshakes for this project written since `since`, newest first. */
 function startsSince(since) {
   if (!existsSync(sessionsDir)) return [];
@@ -195,6 +204,9 @@ for (let i = 0; ; i++) {
   } else if (CLAUDE_PID) {
     const own = ownSession();
     if (own && own !== session) {
+      // `/clear` or `claude --resume` in the same process: the old id is over. Left claimed, it counted as
+      // running (same pid), kept its tickets from other sessions and had its Slack mentions searched.
+      releaseOwn(session);
       session = own;
       claimOwn(session);
     }
