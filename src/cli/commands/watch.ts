@@ -607,11 +607,8 @@ export async function slackChanges(
       }
       const exported = await exportSlackThread(t.url, { outputDir, client: slack });
       const n = fresh ? exported.newReplies || fresh : 0;
-      // Only the user's own replies and reactions (often posted by Claude itself): no session is woken
-      // for them (MINE_MARK), they come with the next prompt.
-      const me = await slack.selfId();
       const freshAuthors = messages.filter((m) => Number(m.ts) > Number(t.lastTs)).map((m) => m.user ?? '');
-      const mine = !!me && !edited && !deleted && [...freshAuthors, ...reacted.map((k) => k.split('|')[2] ?? '')].every((u) => u === me);
+      const mine = ownRepliesOnly(await slack.selfId(), { freshAuthors, reactions: reacted.length, edited, deleted });
       const what = [
         n ? `${n} new repl${n === 1 ? 'y' : 'ies'}` : '',
         edited ? `${edited} message${edited === 1 ? '' : 's'} edited` : '',
@@ -635,6 +632,19 @@ export async function slackChanges(
 
 /** In a Slack change line: everything new is the user's own (the monitor does not push it). */
 export const MINE_MARK = ' (all by me)';
+
+/**
+ * True when a thread's news is only replies by the user (`me`), often a Claude draft the session already
+ * knows: no session is woken for it (MINE_MARK), it comes with the next prompt. The user's own reaction
+ * does wake it: a ✅ or ⏳ is a status the session acts on ("done", "on it"), and one went unseen until
+ * the user said so.
+ */
+export function ownRepliesOnly(
+  me: string,
+  news: { freshAuthors: string[]; reactions: number; edited: number; deleted: number }
+): boolean {
+  return !!me && !news.edited && !news.deleted && !news.reactions && news.freshAuthors.length > 0 && news.freshAuthors.every((u) => u === me);
+}
 /** In a Slack change line: what follows quotes the new replies (not matched against ticket keys). */
 export const SAID = ' — new:';
 const QUOTE_MAX = 280;

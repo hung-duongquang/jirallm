@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendChanges, changesReport, concerns, newMessagesQuote, tagDelivery } from './watch.js';
+import { appendChanges, changesReport, concerns, newMessagesQuote, ownRepliesOnly, tagDelivery } from './watch.js';
 
 let dir: string;
 const log = (entries: Array<[string, string[]]>) =>
@@ -96,6 +96,15 @@ describe('changes focused on a session', () => {
     expect(changesReport(dir, true, 20, 's6', { keys: ['slack/c0-1'] })).toContain('done, merged');
     // A ticket named only in a quoted reply does not make the thread that ticket's.
     expect(changesReport(dir, true, 20, 's7', { keys: ['ZOD-4001'], pushOnly: true })).toBeNull();
+  });
+
+  it('holds back only my own replies; my own reaction (✅ done) wakes the session', () => {
+    const none = { reactions: 0, edited: 0, deleted: 0 };
+    expect(ownRepliesOnly('UME', { ...none, freshAuthors: ['UME', 'UME'] })).toBe(true);
+    expect(ownRepliesOnly('UME', { ...none, freshAuthors: ['UME', 'U2'] })).toBe(false);
+    expect(ownRepliesOnly('UME', { ...none, freshAuthors: [], reactions: 1 })).toBe(false);
+    expect(ownRepliesOnly('UME', { ...none, freshAuthors: ['UME'], edited: 1 })).toBe(false);
+    expect(ownRepliesOnly('', { ...none, freshAuthors: ['UME'] })).toBe(false);
   });
 
   it('pushes nothing for a session without tickets', () => {
