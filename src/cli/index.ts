@@ -2113,6 +2113,10 @@ program
   .option('--dry-run', 'Only list what would be removed')
   .option('-y, --yes', 'Remove without asking')
   .option('--json', 'Print the plan as JSON (removes only with --yes)')
+  .option('--worktrees', 'Also remove the git worktrees of finished tickets (their branches stay)')
+  .option('--build-output', 'Also clear bin/obj/node_modules in worktrees not used for --idle days')
+  .option('--idle <days>', 'With --build-output: days a worktree must be unused (default 7)')
+  .option('--repo <dirs...>', 'Repos whose worktrees to prune (default: the current folder and the git clones directly in it)')
   .addHelpText('after', `
 Asks Jira which exported tickets are in the Done status category. For those it removes task.md,
 .task.previous.md and attachments/; other files in the folder (context.md, test reports, notes)
@@ -2120,10 +2124,20 @@ are kept. Confluence pages are removed only when no remaining ticket links to th
 through another page; pages no ticket links to (exported on their own) are kept. Slack and
 SharePoint exports are not touched. Everything removed comes back with \`jirallm <KEY>\`.
 
+Disk space: worktrees are found only through \`git worktree list\` of the repos, so a clone that
+sits next to them is never touched. --worktrees removes a worktree whose branch names a finished
+ticket, with \`git worktree remove\` (the branch stays; \`git worktree add\` brings it back); one
+with uncommitted or untracked files, no branch, or a lock is kept and listed. --build-output
+deletes bin and obj next to a .NET project file and node_modules folders that git tracks nothing
+in, in worktrees idle for --idle days; a build or install restores them. The current folder's
+worktree is never touched.
+
 Examples:
   $ jirallm prune --dry-run
   $ jirallm prune --done-for 14 --keep ZOD-3794 --yes
   $ jirallm prune --dry-run --json
+  $ jirallm prune --worktrees --build-output --dry-run
+  $ jirallm prune --build-output --idle 3 --repo ./zorgdeclaraties --yes
 `)
   .action(async (opts: PruneOptions) => {
     try { await runPrune(opts); } catch (err) { exitOnError(err); }

@@ -4,6 +4,15 @@ import { confirm, isCancel } from '@clack/prompts';
 import { listOrgs, loadProfile } from '../../lib/config.js';
 import { JiraClient, jiraMillis, type JqlIssue } from '../../lib/jiraClient.js';
 import { frontmatter } from './watch.js';
+import {
+  applyWorktreePlan,
+  defaultRepos,
+  formatGb,
+  keyOfBranch,
+  linkedWorktrees,
+  planWorktrees,
+  type WorktreePlan,
+} from './pruneWorktrees.js';
 
 export type PruneOptions = {
   org?: string;
@@ -13,6 +22,13 @@ export type PruneOptions = {
   dryRun?: boolean;
   yes?: boolean;
   json?: boolean;
+  /** Also remove the worktrees of finished tickets (branches stay). */
+  worktrees?: boolean;
+  /** Also clear bin/obj/node_modules in worktrees idle for --idle days. */
+  buildOutput?: boolean;
+  idle?: string;
+  /** Repos whose worktrees to look at (default: the cwd and its main clones). */
+  repo?: string[];
 };
 
 /** Files and folders an export writes; anything else in a ticket or page folder is the user's own and is kept. */
@@ -166,26 +182,97 @@ export async function runPrune(opts: PruneOptions): Promise<void> {
   if (!Number.isFinite(doneFor) || doneFor < 0) throw new Error('--done-for takes a number of days.');
   const keep = new Set((opts.keep ?? []).flatMap((k) => k.split(',')).map((k) => k.trim().toUpperCase()).filter(Boolean));
 
+  const idle = Number(opts.idle ?? 7);
+  if (!Number.isFinite(idle) || idle < 0) throw new Error('--idle takes a number of days.');
+  const repos = (opts.repo?.length ? opts.repo.map((r) => path.resolve(r)) : defaultRepos(process.cwd()));
+  const withTrees = Boolean(opts.worktrees || opts.buildOutput);
+
   const tickets = exportedTickets(outputDir);
+  const treeKeys = opts.worktrees
+    ? linkedWorktrees(repos).flatMap(({ tree }) => keyOfBranch(tree.branch) ?? [])
+    : [];
   const client = new JiraClient(profile.config, profile.apiToken);
-  const done = await doneKeys(client, tickets.map((t) => t.key), doneFor, Date.now());
+  const done = await doneKeys(client, [...new Set([...tickets.map((t) => t.key), ...treeKeys])], doneFor, Date.now());
   for (const k of keep) done.delete(k);
   const plan = planPrune(outputDir, done);
+  const trees: WorktreePlan = withTrees
+    ? planWorktrees({
+        repos,
+        doneKeys: done,
+        keep,
+        worktrees: Boolean(opts.worktrees),
+        buildOutput: Boolean(opts.buildOutput),
+        idleDays: idle,
+        now: Date.now(),
+        protect: [process.cwd()],
+      })
+    : { worktrees: [], buildOutput: [], bytes: 0 };
+  const treeWork = trees.worktrees.some((w) => w.action === 'remove') || trees.buildOutput.length > 0;
+  const exportWork = plan.tickets.length > 0 || plan.pages.length > 0;
 
   if (opts.json) {
-    if (!opts.dryRun && (plan.tickets.length > 0 || plan.pages.length > 0)) {
+    let applied;
+    if (!opts.dryRun && (exportWork || treeWork)) {
       if (!opts.yes) throw new Error('--json removes nothing without --yes (or use --dry-run).');
       applyPrune(outputDir, plan);
+      applied = applyWorktreePlan(trees);
     }
-    console.log(JSON.stringify({ outputDir, dryRun: Boolean(opts.dryRun), ...plan }, null, 2));
+    console.log(JSON.stringify({ outputDir, dryRun: Boolean(opts.dryRun), ...plan, repos, worktreePlan: trees, applied }, null, 2));
     return;
   }
 
-  if (plan.tickets.length === 0 && plan.pages.length === 0) {
+  if (!exportWork && !treeWork) {
     console.log(`Nothing to prune in ${outputDir} (${tickets.length} exported tickets, none finished${doneFor ? ` ${doneFor}+ days ago` : ''}).`);
+    if (withTrees) printTreePlan(trees, repos, idle);
     return;
   }
-  console.log(`Finished tickets (${plan.tickets.length} of ${tickets.length}):`);
+  if (!exportWork) console.log(`No exports to prune in ${outputDir}.`);
+  else printExportPlan(plan, tickets.length);
+  if (withTrees) printTreePlan(trees, repos, idle);
+  if (opts.dryRun) return;
+
+  const total = plan.bytes + trees.bytes;
+  if (!opts.yes) {
+    if (!process.stdin.isTTY) throw new Error('Pass --yes to remove (or --dry-run to only list).');
+    const ok = await confirm({ message: `Remove ${withTrees ? formatGb(total) : formatBytes(total)}?`, initialValue: false });
+    if (isCancel(ok) || ok !== true) {
+      console.log('Nothing removed.');
+      return;
+    }
+  }
+  if (exportWork) {
+    applyPrune(outputDir, plan);
+    console.log(`Removed ${plan.tickets.length} ticket exports and ${plan.pages.length} pages (${formatBytes(plan.bytes)}).`);
+  }
+  if (treeWork) {
+    const r = applyWorktreePlan(trees);
+    console.log(`Removed ${r.removed.length} worktrees (their branches stay) and cleared ${r.cleared} build output folders (${formatGb(trees.bytes)}).`);
+    for (const f of r.failed) console.log(`  not removed: ${f.dir}: ${f.error}`);
+  }
+}
+
+function printTreePlan(trees: WorktreePlan, repos: string[], idle: number): void {
+  const remove = trees.worktrees.filter((w) => w.action === 'remove');
+  const kept = trees.worktrees.filter((w) => w.action === 'keep');
+  if (remove.length > 0) {
+    console.log(`Worktrees of finished tickets (${remove.length}); their branches stay:`);
+    for (const w of remove) console.log(`  ${w.dir}  ${w.branch}  ${formatGb(w.bytes)}`);
+  }
+  if (kept.length > 0) {
+    console.log(`Worktrees of finished tickets kept (${kept.length}):`);
+    for (const w of kept) console.log(`  ${w.dir}  ${w.branch ?? '(no branch)'}  ${w.reason}`);
+  }
+  if (trees.buildOutput.length > 0) {
+    console.log(`Build output in worktrees idle ${idle}+ days (${trees.buildOutput.length}); a rebuild or install brings it back:`);
+    for (const b of trees.buildOutput) console.log(`  ${b.dir}  ${b.folders.length} folders  ${formatGb(b.bytes)}`);
+  }
+  if (remove.length === 0 && kept.length === 0 && trees.buildOutput.length === 0) {
+    console.log(`No worktrees to prune in ${repos.join(', ') || '(no repos found)'}.`);
+  } else if (trees.bytes > 0) console.log(`Worktrees total: ${formatGb(trees.bytes)}.`);
+}
+
+function printExportPlan(plan: PrunePlan, exported: number): void {
+  console.log(`Finished tickets (${plan.tickets.length} of ${exported}):`);
   for (const t of plan.tickets) {
     console.log(`  ${t.key}  ${t.status}  ${formatBytes(t.bytes)}${t.kept.length ? `  keeps ${t.kept.join(', ')}` : ''}`);
   }
@@ -196,16 +283,4 @@ export async function runPrune(opts: PruneOptions): Promise<void> {
     }
   }
   console.log(`Total: ${formatBytes(plan.bytes)}. Exports come back with \`jirallm <KEY>\`; your own files are kept.`);
-  if (opts.dryRun) return;
-
-  if (!opts.yes) {
-    if (!process.stdin.isTTY) throw new Error('Pass --yes to remove (or --dry-run to only list).');
-    const ok = await confirm({ message: `Remove ${formatBytes(plan.bytes)} of exports?`, initialValue: false });
-    if (isCancel(ok) || ok !== true) {
-      console.log('Nothing removed.');
-      return;
-    }
-  }
-  applyPrune(outputDir, plan);
-  console.log(`Removed ${plan.tickets.length} ticket exports and ${plan.pages.length} pages (${formatBytes(plan.bytes)}).`);
 }
