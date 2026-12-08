@@ -247,6 +247,7 @@ export async function runPrune(opts: PruneOptions): Promise<void> {
   if (treeWork) {
     const r = applyWorktreePlan(trees);
     console.log(`Removed ${r.removed.length} worktrees (their branches stay) and cleared ${r.cleared} build output folders (${formatGb(trees.bytes)}).`);
+    for (const d of r.leftovers) console.log(`  removed, but its empty folder is held open by another program: ${d}`);
     for (const f of r.failed) console.log(`  not removed: ${f.dir}: ${f.error}`);
   }
 }

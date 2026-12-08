@@ -8,7 +8,7 @@
  * folder stays.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export type Worktree = { dir: string; branch?: string; head?: string; locked: boolean; main: boolean };
@@ -234,11 +234,25 @@ export function planWorktrees(opts: WorktreePlanOptions): WorktreePlan {
   return { worktrees, buildOutput, bytes };
 }
 
-export type WorktreeApplyResult = { removed: string[]; failed: { dir: string; error: string }[]; cleared: number };
+export type WorktreeApplyResult = {
+  removed: string[];
+  /** Removed worktrees whose folder stayed behind (held open by another program). */
+  leftovers: string[];
+  failed: { dir: string; error: string }[];
+  cleared: number;
+};
+
+function stillRegistered(repo: string, dir: string): boolean {
+  try {
+    return parseWorktreeList(git(['worktree', 'list', '--porcelain'], repo)).some((t) => real(t.dir) === real(dir));
+  } catch {
+    return true;
+  }
+}
 
 /** Removes the planned worktrees (branches stay) and clears the build output folders. */
 export function applyWorktreePlan(plan: WorktreePlan): WorktreeApplyResult {
-  const result: WorktreeApplyResult = { removed: [], failed: [], cleared: 0 };
+  const result: WorktreeApplyResult = { removed: [], leftovers: [], failed: [], cleared: 0 };
   for (const w of plan.worktrees.filter((x) => x.action === 'remove')) {
     try {
       // Checked clean above; --force only lets git delete the ignored build output with it.
@@ -246,6 +260,20 @@ export function applyWorktreePlan(plan: WorktreePlan): WorktreeApplyResult {
       git(['worktree', 'remove', '--force', w.dir], w.repo);
       result.removed.push(w.dir);
     } catch (err) {
+      // git may delete the files and unregister the worktree, then fail on a folder another
+      // program holds open. Then the worktree is gone: clear the empty folder if it lets go.
+      if (!stillRegistered(w.repo, w.dir)) {
+        if (existsSync(w.dir) && safeReaddir(w.dir).length === 0) {
+          try {
+            rmdirSync(w.dir);
+          } catch {
+            // still held open: an empty folder is harmless
+          }
+        }
+        result.removed.push(w.dir);
+        if (existsSync(w.dir)) result.leftovers.push(w.dir);
+        continue;
+      }
       result.failed.push({ dir: w.dir, error: (err as Error).message.split('\n')[0] });
     }
   }

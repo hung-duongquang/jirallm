@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -105,6 +105,24 @@ describe('planWorktrees / applyWorktreePlan', { timeout: 60_000 }, () => {
     expect(existsSync(doneDirty)).toBe(true);
     expect(existsSync(open)).toBe(true);
     expect(existsSync(path.join(clone, 'src/App/bin/a.dll'))).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('counts a worktree as removed when only its folder is held open', async () => {
+    const { repo, done } = setup();
+    const plan = planWorktrees({ repos: [repo], doneKeys: new Set(['ZOD-100']), worktrees: true, buildOutput: false, idleDays: 0, now: Date.now() });
+    // A process whose working folder is the worktree keeps Windows from deleting that folder.
+    const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: done, stdio: 'ignore' });
+    try {
+      await new Promise((r) => setTimeout(r, 500));
+      const result = applyWorktreePlan(plan);
+      expect(result.failed).toEqual([]);
+      const long = realpathSync.native(done);
+      expect(result.removed).toEqual([long]);
+      expect(result.leftovers).toEqual([long]);
+      expect(git(repo, 'worktree', 'list')).not.toContain('100');
+    } finally {
+      holder.kill();
+    }
   });
 
   it('clears build output in idle worktrees only, keeping tracked folders and sources', () => {
