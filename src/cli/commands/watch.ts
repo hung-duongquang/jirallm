@@ -10,6 +10,7 @@ import { JiraClient, jiraMillis, latestCommentUpdate, type JqlIssue } from '../.
 import { exportSlackThread, hasSlackToken, lastEditOf, loadSlackAuth, parseSlackUrl, reactionEmoji, reactionKeys, SlackClient, threadFrontmatter, type SlackMessage } from '../../lib/slack.js';
 import { isRunning } from './resume.js';
 import { runChanges as actionRunChanges } from './runWatch.js';
+import { involvedPrChanges } from './involvedPrs.js';
 import { followedRepoPrs, followThreadLinks, REPO_PR_ITEM, repoPrChanges, splitByRepo } from './repoPrWatch.js';
 import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
@@ -1290,7 +1291,20 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     // Actions runs a session follows (a deploy waiting for approval): only `gh api` calls, no repo needed.
     changes.push(...actionRunChanges(outputDir, opts.dryRun));
     // PR links into other repos (an infra or deploy PR waiting for approval): read by URL, no checkout.
-    changes.push(...repoPrChanges(outputDir, opts.dryRun, splitByRepo(followedRepoPrs(), opts.prs ? prsRepo(outputDir) : undefined).other));
+    const otherFollowed = splitByRepo(followedRepoPrs(), opts.prs ? prsRepo(outputDir) : undefined).other;
+    changes.push(...repoPrChanges(outputDir, opts.dryRun, otherFollowed));
+    // Every open PR of the org that involves me (my own in other repos, ones I commented on or reviewed),
+    // whether or not a session follows it; what the two checks above read is left to them.
+    const slug = opts.prs ? prsRepo(outputDir) : undefined;
+    if (slug) {
+      const local = Object.keys(readJsonFile<{ prs?: Record<string, unknown> }>(path.join(outputDir, PRS_FILE))?.prs ?? {}).map((n) => `pr/${slug.toLowerCase()}/${n}`);
+      const skip = new Set([...local, ...otherFollowed.map((i) => i.toLowerCase())]);
+      try {
+        changes.push(...involvedPrChanges(outputDir, opts.dryRun, slug.split('/')[0]!, skip));
+      } catch (err) {
+        changes.push({ line: `PRs that involve you: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`, error: true });
+      }
+    }
     // Follows of finished PRs, runs and "below" windows end an hour after watch saw them finished.
     if (!opts.dryRun) {
       const retired = retireFollows(finishedItems(outputDir));

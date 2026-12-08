@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeFileAtomic } from '../../lib/safePath.js';
 import { defaultGh, describePrChange, fetchPrState, snapshotOf, type Gh, type PrSnapshot } from './prStatus.js';
 import { isRunning } from './resume.js';
 import { runItems } from './runWatch.js';
@@ -82,11 +83,13 @@ export function repoPrChanges(
   outputDir: string,
   dryRun: boolean | undefined,
   items: string[],
-  gh: Gh = defaultGh
+  gh: Gh = defaultGh,
+  /** The line for a PR seen for the first time when describePrChange has none (it reports only news then). */
+  firstSight?: (item: string, label: string) => string | undefined
 ): Array<{ line: string; url?: string; error?: boolean }> {
   if (!items.length) return [];
   const file = path.join(outputDir, REPO_PRS_FILE);
-  const prev: RepoPrsState = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RepoPrsState) : {};
+  const prev: RepoPrsState = readRepoPrs(outputDir);
   const next: RepoPrsState = {};
   const changes: Array<{ line: string; url?: string; error?: boolean }> = [];
   for (const item of items) {
@@ -106,7 +109,7 @@ export function repoPrChanges(
         changes.push({ line: `${label}: ${state.state.toLowerCase()}`, url: snap.url });
         continue;
       }
-      const line = describePrChange(old, snap);
+      const line = describePrChange(old, snap) ?? (old ? undefined : firstSight?.(item, label));
       if (line) changes.push({ line, url: snap.url });
     } catch (err) {
       if (old) next[item] = old;
@@ -115,7 +118,17 @@ export function repoPrChanges(
   }
   if (!dryRun) {
     mkdirSync(outputDir, { recursive: true });
-    writeFileSync(file, JSON.stringify({ ...prev, ...next }, null, 1));
+    writeFileAtomic(file, JSON.stringify({ ...prev, ...next }, null, 1));
   }
   return changes;
+}
+
+/** The PRs of other repos as last seen (.repo-prs.json); empty when missing or unreadable. */
+export function readRepoPrs(outputDir: string): RepoPrsState {
+  try {
+    const file = path.join(outputDir, REPO_PRS_FILE);
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RepoPrsState) : {};
+  } catch {
+    return {};
+  }
 }
