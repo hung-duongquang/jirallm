@@ -208,6 +208,13 @@ describe('prChanges for PRs a running session reviews', () => {
     expect(Object.keys(JSON.parse(readFileSync(path.join(dir, '.prs.json'), 'utf8')).prs)).toEqual(['8']);
   });
 
+  it('starts over when .prs.json was left empty (a run killed mid-write), instead of failing every run', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'prs-'));
+    writeFileSync(path.join(dir, '.prs.json'), '');
+    expect(prChanges('.', dir, false, fakeGh().gh, { keys: ['ZOD-2'], prs: [9] })).toEqual([]);
+    expect(Object.keys(JSON.parse(readFileSync(path.join(dir, '.prs.json'), 'utf8')).prs)).toEqual(['8', '9']);
+  });
+
   it('makes no extra call while no session follows anything', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'prs-'));
     const a = fakeGh();

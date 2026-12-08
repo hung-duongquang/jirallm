@@ -5,6 +5,7 @@ import os from 'node:os';
 import { listOrgs, loadProfile, type ResolvedProfile } from '../../lib/config.js';
 import { ConfluenceClient, exportConfluencePage } from '../../lib/confluence.js';
 import { JiraExporter } from '../../lib/exporter.js';
+import { writeFileAtomic } from '../../lib/safePath.js';
 import { JiraClient, jiraMillis, latestCommentUpdate, type JqlIssue } from '../../lib/jiraClient.js';
 import { exportSlackThread, hasSlackToken, lastEditOf, loadSlackAuth, parseSlackUrl, reactionEmoji, reactionKeys, SlackClient, threadFrontmatter, type SlackMessage } from '../../lib/slack.js';
 import { isRunning } from './resume.js';
@@ -365,7 +366,9 @@ export function prChanges(
   follow: SessionFollows = runningSessionFollows(outputDir)
 ): PrChange[] {
   const file = path.join(outputDir, PRS_FILE);
-  const stored = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as PrsState | Record<string, PrSnapshot> : undefined;
+  // Unreadable (e.g. left empty by a run killed mid-write, such as by an upgrade): start over as a first
+  // run, which reports only news, instead of failing every later watch run.
+  const stored = readJsonFile<PrsState | Record<string, PrSnapshot>>(file);
   const state: PrsState = stored && 'prs' in stored ? stored as PrsState : { prs: (stored ?? {}) as Record<string, PrSnapshot> };
   const prev = state.prs;
   const cwd = path.resolve(repo);
@@ -426,7 +429,7 @@ export function prChanges(
   }
   if (!dryRun) {
     mkdirSync(outputDir, { recursive: true });
-    writeFileSync(file, JSON.stringify({ meta, prs: next, finished } satisfies PrsState, null, 1));
+    writeFileAtomic(file, JSON.stringify({ meta, prs: next, finished } satisfies PrsState, null, 1));
   }
   return changes;
 }
