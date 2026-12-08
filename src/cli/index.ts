@@ -53,6 +53,7 @@ import { runPage, type PageOptions } from './commands/page.js';
 import { runPageSearch, type PageSearchOptions } from './commands/pageSearch.js';
 import { runSlack, runSlackAuth, runSlackSearch, type SlackOptions, type SlackSearchOptions } from './commands/slack.js';
 import { runSlackCopy, type SlackCopyOptions } from './commands/slackCopy.js';
+import { runSlackDraft, type SlackDraftOptions } from './commands/slackDraft.js';
 import { runSharePoint, runSharePointAuth, runSharePointEdit, runSharePointSearch, type SharePointEditOptions, type SharePointOptions, type SharePointSearchOptions } from './commands/sharepoint.js';
 import { runChanges, runWatch, type ChangesOptions, type WatchOptions } from './commands/watch.js';
 import { runStatusLine, type StatusLineOptions } from './commands/statusLine.js';
@@ -799,7 +800,7 @@ program
 program
   .command('catchup')
   .description(
-    'One brief of what happened while you were away: review requests, tickets newly assigned, Slack mentions and DMs, unread mail (Outlook), your open PRs and tickets, unpushed worktrees, closed sessions with news, today\'s meetings and what the watch logged. Read only; written to jira-export/catchup/<date>.md'
+    'One brief of what happened while you were away: review requests, tickets newly assigned, Slack mentions, DMs and "saved for later", unread mail (Outlook), your open PRs and tickets, unpushed worktrees, closed sessions with news, today\'s meetings and what the watch logged. Read only; written to jira-export/catchup/<date>.md'
   )
   .option('--since <when>', 'Start: "4d", "36h", YYYY-MM-DD or "YYYY-MM-DD HH:MM" (default: your last prompt before the latest 8-hour gap, else 24 hours ago)')
   .option('--repo <dir>', 'Repo for PRs and worktrees (default ./zorgdeclaraties when there, else the current folder)')
@@ -1870,6 +1871,28 @@ Examples:
 `)
   .action(async (file: string | undefined, opts: SlackCopyOptions) => {
     try { await runSlackCopy(file, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('slack:draft <url> [text]')
+  .description("Put a reply in the user's own Slack Drafts (nothing is sent): in the thread of the linked message, or with --top-level in its conversation; the user reads it in Slack and sends it there")
+  .option('--file <path>', 'Take the text from this file (markdown)')
+  .option('--top-level', 'Draft a message in the conversation itself, not a reply in the thread')
+  .option('--delete', 'Delete the draft waiting there instead')
+  .addHelpText('after', `
+Markdown becomes Slack rich text as in slack:copy (tables become one bullet per row, **bold**,
+lists, links, code; <@U…> mentions are kept). Slack keeps one draft per thread or conversation:
+running it again replaces the text of the draft already there. Uses Slack's drafts API (the one
+Slack's own clients use), so it needs the browser token (xoxc- + d cookie) from \`slack:auth\`.
+It only calls drafts.* methods: it cannot send, edit or delete a message.
+
+Examples:
+  $ jirallm slack:draft https://acme.slack.com/archives/C0123ABCD/p1793370497363139 "Fixed in #3446, deployed to feature3"
+  $ jirallm slack:draft <url> --file reply.md
+  $ jirallm slack:draft <url> --delete
+`)
+  .action(async (url: string, text: string | undefined, opts: SlackDraftOptions) => {
+    try { await runSlackDraft(url, text, opts); } catch (err) { exitOnError(err); }
   });
 
 program

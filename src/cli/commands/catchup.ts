@@ -294,16 +294,48 @@ export function slackLines(matches: SlackSearchMatch[], me: string, since: numbe
     });
 }
 
-async function slackSection(since: number, client?: SlackClient): Promise<Section> {
+export type SavedItem = { item_id?: string; item_type?: string; ts?: string; state?: string; date_created?: number; date_due?: number };
+
+/**
+ * Slack's "Saved for later" still open (not completed or archived), due ones first: the user's own
+ * reminders, from before `since` too. `text` gives each message's text (undefined when it is gone).
+ */
+export async function savedLines(items: SavedItem[], workspaceUrl: string, now: number, text: (channel: string, ts: string) => Promise<string | undefined>): Promise<string[]> {
+  const open = items
+    .filter((i) => i.item_type === 'message' && i.item_id && i.ts && (i.state ?? 'in_progress') === 'in_progress')
+    .sort((a, b) => (a.date_due || Infinity) - (b.date_due || Infinity) || (b.date_created ?? 0) - (a.date_created ?? 0))
+    .slice(0, 20);
+  return Promise.all(
+    open.map(async (i) => {
+      const url = `${workspaceUrl.replace(/\/$/, '')}/archives/${i.item_id}/p${i.ts!.replace('.', '')}`;
+      const due = i.date_due ? ` · ${i.date_due * 1000 < now ? '**overdue**, was ' : ''}due ${when(i.date_due * 1000)}` : '';
+      const body = await text(i.item_id!, i.ts!).catch(() => undefined);
+      return `saved ${i.date_created ? when(i.date_created * 1000) : ''}${due}: "${oneLine(body ?? '(message gone)')}" — [open](${url})`;
+    })
+  );
+}
+
+async function slackSections(since: number, now: number, client?: SlackClient): Promise<Section[]> {
   const slack = client ?? new SlackClient(await loadSlackAuth());
-  const me = (await slack.call<{ user_id?: string }>('auth.test', {})).user_id;
+  const who = await slack.call<{ user_id?: string; url?: string }>('auth.test', {});
+  const me = who.user_id;
   if (!me) throw new Error('Slack did not say who you are');
   const day = new Date(since - DAY_MS).toISOString().slice(0, 10);
   // Two searches: messages that tag the user, and direct messages to them (no tag needed).
   // Separate caps: a busy group DM must not push the tags out.
   const tags = await slack.search(`<@${me}> after:${day}`, 100);
   const dms = await slack.search(`to:<@${me}> after:${day}`, 300);
-  return { title: 'Slack: mentions and direct messages', lines: slackLines([...tags.matches, ...dms.matches], me, since) };
+  const sections: Section[] = [{ title: 'Slack: mentions and direct messages', lines: slackLines([...tags.matches, ...dms.matches], me, since) }];
+  // "Saved for later" is an internal client method (as Slack's own app uses); without it the brief just lacks the section.
+  try {
+    const saved = await slack.call<{ saved_items?: SavedItem[] }>('saved.list', { limit: '50' });
+    const text = async (channel: string, ts: string) =>
+      (await slack.call<{ messages?: Array<{ ts?: string; text?: string }> }>('conversations.replies', { channel, ts, limit: '1', inclusive: 'true' })).messages?.find((m) => m.ts === ts)?.text;
+    sections.push({ title: 'Slack: saved for later', lines: await savedLines(saved.saved_items ?? [], who.url ?? 'https://slack.com', now, text) });
+  } catch {
+    // Not offered for this token: leave it out.
+  }
+  return sections;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -538,7 +570,7 @@ export async function runCatchup(opts: CatchupOptions = {}, deps: { sessionsDir?
     guard('worktrees', () => worktreeSection(repoDir, since),{ title: '', lines: [] } as Section),
     opts.slack === false
       ? undefined
-      : guard('Slack', async () => ((await hasSlackToken()) ? slackSection(since) : Promise.reject(new Error('no token (`jirallm slack:auth`)'))), undefined),
+      : guard('Slack', async () => ((await hasSlackToken()) ? slackSections(since, now) : Promise.reject(new Error('no token (`jirallm slack:auth`)'))), undefined),
     opts.mail === false ? undefined : guard('Outlook', () => readOutlook(since), undefined),
   ]);
   const mentions = await mentionsJob;
@@ -548,7 +580,7 @@ export async function runCatchup(opts: CatchupOptions = {}, deps: { sessionsDir?
     { title: 'Mentions of you (Jira comments, Confluence, GitHub)', lines: mentions.map((i) => `${when(i.at)} · [${forMeLine(i)}](${i.url})`) },
     ...byTitle(github, 'GitHub: your review'),
     ...byTitle(jira, 'Jira: assigned to you since'),
-    ...(slack ? [slack] : []),
+    ...(slack ?? []),
     ...(outlook ? mailSections(outlook.mails).slice(0, 1) : []),
     // Your work as you left it
     ...byTitle(github, 'GitHub: your open'),

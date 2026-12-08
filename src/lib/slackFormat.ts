@@ -216,6 +216,116 @@ export function toSlackText(text: string): string {
     .join('\n\n');
 }
 
+// Slack rich text (Block Kit `rich_text`): what Slack's own composer stores, e.g. for a draft.
+type RichStyle = { bold?: true; italic?: true; code?: true; strike?: true };
+export type RichInline =
+  | { type: 'text'; text: string; style?: RichStyle }
+  | { type: 'link'; url: string; text?: string; style?: RichStyle }
+  | { type: 'user'; user_id: string }
+  | { type: 'channel'; channel_id: string };
+type RichSection = { type: 'rich_text_section'; elements: RichInline[] };
+type RichElement =
+  | RichSection
+  | { type: 'rich_text_list'; style: 'bullet' | 'ordered'; indent: number; elements: RichSection[] }
+  | { type: 'rich_text_preformatted'; elements: RichInline[] };
+
+const INLINE =
+  /`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|<(https?:\/\/[^|>]+)(?:\|([^>]+))?>|<@([UW][A-Z0-9]+)>|<#(C[A-Z0-9]+)(?:\|[^>]*)?>|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,:;!?]|$)|(^|[\s(])_([^_\s][^_]*?)_(?=[\s).,:;!?]|$)|(https?:\/\/[^\s<>)]+)/g;
+
+/**
+ * Inline markdown (and Slack markup: `<url|label>`, `<@U…>` mentions) → rich text elements:
+ * `code`, **bold**, *italic* / _italic_, ~~strike~~, links, bare URLs.
+ */
+export function richInline(text: string): RichInline[] {
+  const out: RichInline[] = [];
+  const plain = (t: string, style?: RichStyle) => {
+    if (!t) return;
+    const last = out[out.length - 1];
+    if (!style && last?.type === 'text' && !last.style) last.text += t;
+    else out.push(style ? { type: 'text', text: t, style } : { type: 'text', text: t });
+  };
+  let at = 0;
+  for (const m of text.matchAll(INLINE)) {
+    plain(text.slice(at, m.index));
+    at = m.index + m[0].length;
+    const [, code, mdLabel, mdUrl, slackUrl, slackLabel, user, channel, bold, bold2, strike, lead1, italic, lead2, italic2, bare] = m;
+    if (code !== undefined) plain(code, { code: true });
+    else if (mdUrl) out.push({ type: 'link', url: mdUrl, text: mdLabel! });
+    else if (slackUrl) out.push(slackLabel ? { type: 'link', url: slackUrl, text: slackLabel } : { type: 'link', url: slackUrl });
+    else if (user) out.push({ type: 'user', user_id: user });
+    else if (channel) out.push({ type: 'channel', channel_id: channel });
+    else if (bold ?? bold2) plain((bold ?? bold2)!, { bold: true });
+    else if (strike) plain(strike, { strike: true });
+    else if (italic !== undefined) {
+      plain(lead1!);
+      plain(italic, { italic: true });
+    } else if (italic2 !== undefined) {
+      plain(lead2!);
+      plain(italic2, { italic: true });
+    } else if (bare) out.push({ type: 'link', url: bare });
+  }
+  plain(text.slice(at));
+  return out;
+}
+
+/** A section of the elements, neighbouring unstyled text joined (as Slack's composer stores it). */
+const section = (elements: RichInline[]): RichSection => ({
+  type: 'rich_text_section',
+  elements: elements.reduce<RichInline[]>((out, e) => {
+    const last = out[out.length - 1];
+    if (e.type === 'text' && !e.style && last?.type === 'text' && !last.style) out[out.length - 1] = { ...last, text: last.text + e.text };
+    else out.push(e);
+    return out;
+  }, []),
+});
+
+/**
+ * Text as one Slack `rich_text` block, the way `toSlackHtml` lays it out (tables become one bullet
+ * per row, headings bold), so a draft shows in Slack as if typed there.
+ */
+export function toSlackRichText(text: string): { type: 'rich_text'; elements: RichElement[] } {
+  const elements: RichElement[] = [];
+  const blocks = parseBlocks(text);
+  blocks.forEach((b, i) => {
+    // A blank line after a paragraph or heading, as between paragraphs typed in Slack.
+    const gap = i < blocks.length - 1 && (b.kind === 'para' || b.kind === 'heading') ? '\n' : '';
+    switch (b.kind) {
+      case 'para': {
+        const els = b.lines.flatMap((l, n) => [...(n ? [{ type: 'text', text: '\n' } as RichInline] : []), ...richInline(l)]);
+        elements.push(section(gap ? [...els, { type: 'text', text: gap }] : els));
+        break;
+      }
+      case 'heading':
+        elements.push(section([...richInline(b.text).map((e) => (e.type === 'text' ? { ...e, style: { ...e.style, bold: true as const } } : e)), ...(gap ? [{ type: 'text', text: gap } as RichInline] : [])]));
+        break;
+      case 'code':
+        elements.push({ type: 'rich_text_preformatted', elements: [{ type: 'text', text: b.lines.join('\n') }] });
+        break;
+      case 'list':
+        for (const it of b.items) {
+          const style = it.ordered ? 'ordered' : 'bullet';
+          const last = elements[elements.length - 1];
+          if (last?.type === 'rich_text_list' && last.style === style && last.indent === it.level) last.elements.push(section(richInline(it.text)));
+          else elements.push({ type: 'rich_text_list', style, indent: it.level, elements: [section(richInline(it.text))] });
+        }
+        break;
+      case 'table':
+        elements.push({
+          type: 'rich_text_list',
+          style: 'bullet',
+          indent: 0,
+          elements: b.rows.map((r) => {
+            const { lead, rest } = rowParts(r);
+            const tail = rest.flatMap((c) => [{ type: 'text', text: ' — ' } as RichInline, ...richInline(c)]);
+            return section([...richInline(lead).map((e) => (e.type === 'text' ? { ...e, style: { ...e.style, bold: true as const } } : e)), ...tail]);
+          }),
+        });
+        break;
+    }
+  });
+  return { type: 'rich_text', elements };
+}
+
 /** The clipboard's CF_HTML format (Windows): a header with UTF-8 byte offsets around the fragment. */
 export function cfHtml(fragment: string): string {
   const head = 'Version:0.9\r\nStartHTML:SSSSSSSSSS\r\nEndHTML:EEEEEEEEEE\r\nStartFragment:FFFFFFFFFF\r\nEndFragment:GGGGGGGGGG\r\n';

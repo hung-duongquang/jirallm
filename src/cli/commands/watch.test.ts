@@ -251,6 +251,21 @@ describe('slackChanges', () => {
     expect(changes).toEqual([{ line: 'slack/c1-1793000000000100: would re-export (new replies)', url: 'https://ws.slack.com/archives/C1/p1793000000000100' }]);
   });
 
+  it('says once that a deleted thread is gone, then stops checking it', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'slackwatch-'));
+    const file = path.join(dir, 'slack', 'c1-1793000000000100', 'thread.md');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, thread('2026-11-01T10:00:00Z', '1793000500.000100'));
+    let calls = 0;
+    const client = { call: async () => { calls++; throw new Error('Slack conversations.replies: thread_not_found'); } } as unknown as SlackClient;
+    const now = Date.parse('2026-11-02T10:00:00Z');
+    expect(await slackChanges(dir, false, client, now)).toEqual([
+      { line: 'slack/c1-1793000000000100: the thread is gone from Slack (deleted?): no longer checked', url: 'https://ws.slack.com/archives/C1/p1793000000000100' },
+    ]);
+    expect(await slackChanges(dir, false, client, now + 3600_000)).toEqual([]);
+    expect(calls).toBe(1);
+  });
+
   it('reports nothing when only the parent comes back', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'slackwatch-'));
     mkdirSync(path.join(dir, 'slack', 'c1-1793000000000100'), { recursive: true });

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ciState, lastActiveBeforeGap, mailSections, resolveSince, slackLines, watchLogSection, type Mail } from './catchup.js';
+import { ciState, lastActiveBeforeGap, mailSections, resolveSince, savedLines, slackLines, watchLogSection, type Mail } from './catchup.js';
 import { stampOf } from './closedSessions.js';
 
 const H = 3600_000;
@@ -96,5 +96,25 @@ describe('catchup', () => {
     expect(s.lines[0]).toMatch(/PR #2 \(ZOD-2\): trung reviewed: APPROVED|ZOD-4: 1 new comment/);
     expect(s.lines.join('\n')).not.toMatch(/old|CI failed: build/);
     expect(s.lines.at(-1)).toMatch(/and 1 status/);
+  });
+});
+
+describe('catchup: Slack saved for later', () => {
+  it('lists open saved messages, due ones first and overdue marked, not completed ones', async () => {
+    const s = (ts: number) => ts / 1000;
+    const lines = await savedLines(
+      [
+        { item_id: 'C1', item_type: 'message', ts: '1793000000.000100', state: 'in_progress', date_created: s(NOW - 5 * H) },
+        { item_id: 'C2', item_type: 'message', ts: '1793000000.000200', state: 'in_progress', date_created: s(NOW - 9 * H), date_due: s(NOW - H) },
+        { item_id: 'C3', item_type: 'message', ts: '1793000000.000300', state: 'completed' },
+        { item_id: 'F1', item_type: 'file', ts: '1' },
+      ],
+      'https://ws.slack.com/',
+      NOW,
+      async (channel) => (channel === 'C1' ? 'look at this' : undefined)
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/\*\*overdue\*\*.*"\(message gone\)" — \[open\]\(https:\/\/ws\.slack\.com\/archives\/C2\/p1793000000000200\)/);
+    expect(lines[1]).toMatch(/"look at this" — \[open\]\(https:\/\/ws\.slack\.com\/archives\/C1\/p1793000000000100\)/);
   });
 });

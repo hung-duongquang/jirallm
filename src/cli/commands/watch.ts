@@ -537,7 +537,7 @@ export async function slackChanges(
     const ts = /-(\d{10})(\d{6})$/.exec(d.name);
     if (!d.isDirectory() || !ts || !existsSync(file)) return [];
     const fm = threadFrontmatter(readFileSync(file, 'utf8'));
-    if (!fm.url || !fm.lastTs) return [];
+    if (!fm.url || !fm.lastTs || fm.gone) return [];
     if (now - Date.parse(fm.lastReplyAt ?? '') > SLACK_IDLE_DAYS * 86_400_000) return [];
     const count = Number(fm.messages);
     return [{
@@ -626,6 +626,13 @@ export async function slackChanges(
       // Rate limited: the rest waits for the next run, longest-unchecked first, so nothing is lost and
       // a line per minute about it is only noise.
       if (/ratelimited|HTTP 429/.test(msg)) break;
+      // The thread's first message was deleted (or the thread is no longer visible): say so once and stop
+      // checking it, instead of a failed check every run.
+      if (/thread_not_found/.test(msg)) {
+        if (!dryRun) setThreadField(t.file, 'gone', new Date(now).toISOString());
+        changes.push({ line: `slack/${t.dir}: the thread is gone from Slack (deleted?): no longer checked`, url: t.url });
+        continue;
+      }
       changes.push({ line: `slack/${t.dir}: check failed (${msg})`, error: true });
       if (/invalid_auth|not_authed|token_revoked/.test(msg)) break;
     }
