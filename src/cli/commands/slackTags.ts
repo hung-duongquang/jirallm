@@ -20,7 +20,7 @@ import { threadDirOf } from './slackMentions.js';
 const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
 
 /** Running sessions per ticket key they work on (`<id>.keys`). */
-function runningOwners(sessionsDir: string): Map<string, Set<string>> {
+export function runningOwners(sessionsDir: string): Map<string, Set<string>> {
   const owners = new Map<string, Set<string>>();
   for (const f of readdirSafe(sessionsDir)) {
     if (!f.endsWith('.keys')) continue;
@@ -74,6 +74,10 @@ export type SlackTag = {
   repliedAt?: string;
   /** Handed to the running session that works on this ticket (it follows the thread now). */
   routedTo?: { session: string; key: string };
+  /** What the automatic triage (`watch --auto-handle`) made of it. */
+  triage?: string;
+  /** When `watch` started the triage, so one tag is triaged once. */
+  triagingAt?: string;
 };
 
 type TagsState = { me?: string; since?: string; tags: SlackTag[] };
@@ -226,6 +230,16 @@ export function bumpTagsOnReplies(
   }
   if (bumped.length) writeTags(outputDir, state);
   return bumped;
+}
+
+/** Changes fields of one tag in the inbox; false when it is not there. */
+export function updateTag(outputDir: string, dir: string, fields: Partial<SlackTag>): boolean {
+  const state = readTags(outputDir);
+  const tag = state.tags.find((t) => t.dir === dir);
+  if (!tag) return false;
+  Object.assign(tag, fields);
+  writeTags(outputDir, state);
+  return true;
 }
 
 /** Marks a tag handled or dismissed in the inbox; false when it is not there. */

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -16,7 +16,7 @@ import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
-import { bumpTagsOnReplies, slackTagChanges, type SlackTag } from './slackTags.js';
+import { bumpTagsOnReplies, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { extensionAvailable, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 
@@ -37,6 +37,8 @@ export type WatchOptions = {
   slack?: boolean;
   /** true: also search Slack for new messages that tag the user (--tags; off by default). */
   tags?: boolean;
+  /** With tags: a tag no session takes by its key is read by a headless Claude and handled (slack:triage). */
+  autoHandle?: boolean;
   /** true: toast closed Claude sessions with news, and let the prompt hook name them after a time away (--closed-sessions). */
   closedSessions?: boolean;
   /** true: toast what is addressed to the user (a ticket assigned to them, a mention in Jira, Confluence or GitHub) and log the mentions (--for-me). */
@@ -471,6 +473,20 @@ async function forMeChanges(outputDir: string, profile: ResolvedProfile): Promis
   }
   if (fresh.length > shown.length) toast(`jirallm: ${fresh.length - shown.length} more for you`, ['jirallm catchup lists them']);
   return changes;
+}
+
+/**
+ * New or re-surfaced tags: a toast for each, except, with auto-handle, the ones no session took by their key:
+ * those go to a background  (a headless Claude reads them; it toasts what it did, or nothing for chat).
+ */
+function surfaceTags(outputDir: string, tags: SlackTag[], autoHandle?: boolean): void {
+  if (!autoHandle) return toastTags(outputDir, tags);
+  toastTags(outputDir, tags.filter((t) => t.routedTo));
+  for (const t of tags.filter((x) => !x.routedTo)) {
+    updateTag(outputDir, t.dir, { triagingAt: new Date().toISOString() });
+    const child = spawn(process.execPath, [process.argv[1]!, 'slack:triage', t.dir, '--output-dir', path.resolve(outputDir)], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+  }
 }
 
 function toastTags(outputDir: string, tags: SlackTag[]): void {
@@ -1186,6 +1202,7 @@ function install(opts: WatchOptions, outputDir: string): void {
   if (opts.slackEvery) args.push('--slack-every', opts.slackEvery);
   if (opts.notify) args.push('--notify');
   if (opts.tags) args.push('--tags');
+  if (opts.autoHandle) args.push('--auto-handle');
   if (opts.closedSessions) args.push('--closed-sessions');
   if (opts.forMe) args.push('--for-me');
   args.push('--quiet');
@@ -1257,7 +1274,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       const replies = await slackChanges(outputDir, opts.dryRun);
       changes.push(...replies);
       // A reply (no new tag) in a thread the user was tagged in brings it back to the inbox.
-      if (opts.tags && !opts.dryRun) toastTags(outputDir, bumpTagsOnReplies(outputDir, replies.map((c) => c.line)));
+      if (opts.tags && !opts.dryRun) surfaceTags(outputDir, bumpTagsOnReplies(outputDir, replies.map((c) => c.line)), opts.autoHandle);
       // After the replies round: a thread it exports has no "new replies" to report twice.
       try {
         changes.push(...(await slackMentionChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun })));
@@ -1269,7 +1286,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
         try {
           const tags = await slackTagChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun });
           changes.push(...tags);
-          if (!opts.dryRun) toastTags(outputDir, tags.flatMap((t) => (t.tag ? [t.tag] : [])));
+          if (!opts.dryRun) surfaceTags(outputDir, tags.flatMap((t) => (t.tag ? [t.tag] : [])), opts.autoHandle);
         } catch (err) {
           changes.push({ line: `slack tags: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`, error: true });
         }

@@ -1944,6 +1944,17 @@ program
   });
 
 program
+  .command('slack:triage <folder>')
+  .description('Read a tagged Slack thread with a headless Claude (read-only) and handle it: chat stays in the inbox, a ticket goes to its running session, a request opens a session (what watch --auto-handle runs)')
+  .option('--output-dir <path>', 'Export directory', './jira-export')
+  .action(async (folder: string, opts: { outputDir?: string }) => {
+    try {
+      const { runSlackTriage } = await import('./commands/slackTriage.js');
+      await runSlackTriage(folder, opts);
+    } catch (err) { exitOnError(err); }
+  });
+
+program
   .command('slack:handle <folder>')
   .description('Start a new Claude session on a Slack thread that tagged you (the folder under jira-export/slack/, as `watch` exported it)')
   .option('--output-dir <path>', 'Export directory', './jira-export')
@@ -2124,6 +2135,7 @@ program
   .option('--no-slack', 'Skip checking exported Slack threads and searching Slack for new messages about the tickets of running Claude sessions (checked only when `slack:auth` is set up)')
   .option('--slack-every <minutes>', 'Check exported Slack threads for new replies at most every N minutes (default 5; threads quiet for 14 days are skipped). Threads a running Claude Code session follows are checked on every run')
   .option('--tags', 'Also search Slack for new messages that tag you (off by default): exported, listed in `jirallm ui`, and a toast with "Handle in Claude"')
+  .option('--auto-handle', 'With --tags: a tag no running session takes by its ticket key is read by a headless Claude (read-only) and handled: chat stays in the inbox quietly, a ticket goes to its session, a request opens a Claude session on it')
   .option('--closed-sessions', 'Toast when a Claude session that is not running gets a review, failed CI, a merge or a new comment ("Resume session" reopens it), and name such sessions in the first prompt after a time away (off by default)')
   .option('--for-me', 'Toast what is addressed to you (off by default): a ticket assigned to you ("Start in Claude" opens a session on it), a mention in a Jira comment, on Confluence or on GitHub (mentions are also logged as changes). Checked with each Jira round')
   .option('--notify', 'Show a Windows toast when there are changes (click opens the PR, ticket or Slack thread)')
