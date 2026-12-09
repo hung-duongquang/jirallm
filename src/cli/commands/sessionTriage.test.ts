@@ -23,6 +23,9 @@ describe('triage', () => {
   it('waiting when the tickets are with a reviewer or tester and nothing was asked for hours; idle after two days', () => {
     expect(triage(base({ status: { 'ZOD-1': 'Code Review' }, lastPrompt: NOW - 5 * H })).verdict).toBe('waiting');
     expect(triage(base({ status: { 'ZOD-1': 'Code Review' }, lastPrompt: NOW - H })).verdict).toBe('working');
+    // Tickets only mentioned (never exported, status unknown) do not keep it in progress.
+    expect(triage(base({ keys: ['ZOD-1', 'ZOD-2'], status: { 'ZOD-1': 'Ready for Release' }, lastPrompt: NOW - 20 * H })).verdict).toBe('waiting');
+    expect(triage(base({ keys: ['ZOD-2'], status: {}, lastPrompt: NOW - 20 * H })).verdict).toBe('working');
     expect(triage(base({ lastPrompt: NOW - 3 * 24 * H })).verdict).toBe('idle');
     expect(triage(base({ lastPrompt: NOW - 20 * H })).verdict).toBe('working');
   });

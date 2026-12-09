@@ -75,7 +75,9 @@ export function triage(t: TriageInput): Triage {
       : { verdict: 'working', why: `no ticket, last prompt ${ago(idleFor)} ago` };
   }
   if (idleFor >= IDLE_AFTER_MS) return { verdict: 'idle', why: `${states}; last prompt ${ago(idleFor)} ago` };
-  const withOthers = tickets.every((k) => DONE.test(t.status[k] ?? '') || OTHERS.test(t.status[k] ?? ''));
+  // A ticket only mentioned in passing is never exported (status unknown): judge by the ones that are.
+  const known = tickets.filter((k) => t.status[k]);
+  const withOthers = known.length > 0 && known.every((k) => DONE.test(t.status[k]) || OTHERS.test(t.status[k]));
   if (withOthers && idleFor >= WAITING_AFTER_MS) return { verdict: 'waiting', why: `${states}; news reopens it` };
   return { verdict: 'working', why: `${states}; last prompt ${ago(idleFor)} ago` };
 }
