@@ -155,22 +155,41 @@ describe('monitor', () => {
       utimesSync(file, t, t);
     };
     // Ours started first; another session started a second later (the newest, which the old claim took).
-    start('ours', '111', 2);
+    start('ours', String(process.pid), 2);
     start('theirs', '222', 1);
-    const monitor = spawn(process.execPath, ['hooks/monitor.mjs', project], { env: { ...env, CLAUDE_PID: '111' }, stdio: 'ignore' });
+    const monitor = spawn(process.execPath, ['hooks/monitor.mjs', project], { env: { ...env, CLAUDE_PID: String(process.pid) }, stdio: 'ignore' });
     try {
       for (let i = 0; i < 50 && !existsSync(path.join(sessions, 'ours.monitor')); i++) await new Promise((r) => setTimeout(r, 100));
       expect(readFileSync(path.join(sessions, 'ours.monitor'), 'utf8')).toBe(String(monitor.pid));
       expect(existsSync(path.join(sessions, 'theirs.monitor'))).toBe(false);
 
       // `/clear` in our process: a new id. The monitor serves it and no longer claims the cleared one.
-      start('cleared', '111', 0);
+      start('cleared', String(process.pid), 0);
       for (let i = 0; i < 80 && !existsSync(path.join(sessions, 'cleared.monitor')); i++) await new Promise((r) => setTimeout(r, 100));
       expect(readFileSync(path.join(sessions, 'cleared.monitor'), 'utf8')).toBe(String(monitor.pid));
       expect(existsSync(path.join(sessions, 'ours.monitor'))).toBe(false);
     } finally {
       monitor.kill();
     }
+  }, 20_000);
+
+  it('stops when its Claude Code is gone (VS Code closed), so the session no longer counts as running', async () => {
+    const { project, sessions, env } = workspace();
+    const file = path.join(sessions, 'gone.start');
+    writeFileSync(file, [project, 'startup', '', '99999999'].join('\n'));
+    const monitor = spawn(process.execPath, ['hooks/monitor.mjs', project], { env: { ...env, CLAUDE_PID: '99999999' }, stdio: 'ignore' });
+    const code = await new Promise<number | null>((resolve) => {
+      const t = setTimeout(() => {
+        monitor.kill();
+        resolve(-1);
+      }, 15_000);
+      monitor.on('exit', (c) => {
+        clearTimeout(t);
+        resolve(c);
+      });
+    });
+    expect(code).toBe(0);
+    expect(existsSync(path.join(sessions, 'gone.monitor'))).toBe(false);
   }, 20_000);
 });
 

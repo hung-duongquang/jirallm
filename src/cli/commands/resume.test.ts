@@ -89,6 +89,15 @@ describe('isRunning', () => {
     expect(isRunning('b', sessions, 0)).toBe(false);
     expect(isRunning('none', sessions, 0)).toBe(false);
   });
+
+  it('a monitor left behind by a closed Claude Code (VS Code closed) does not count', () => {
+    writeFileSync(path.join(sessions, 'c.monitor'), String(process.pid));
+    // The handshake's Claude Code pid (4th line) is gone.
+    writeFileSync(path.join(sessions, 'c.start'), `${sessions}\nstartup\nt.jsonl\n99999999\ncli`);
+    expect(isRunning('c', sessions, Date.now() - 60_000)).toBe(false);
+    writeFileSync(path.join(sessions, 'c.start'), `${sessions}\nstartup\nt.jsonl\n${process.pid}\ncli`);
+    expect(isRunning('c', sessions, Date.now() - 60_000)).toBe(true);
+  });
 });
 
 describe('writeVsCodeTasks', () => {

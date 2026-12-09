@@ -113,18 +113,26 @@ export function forget(id: string, sessionsDir = defaultSessionsDir()): boolean 
  * from before a reboot may belong to another process now).
  */
 export function isRunning(id: string, sessionsDir = defaultSessionsDir(), bootMs = Date.now() - os.uptime() * 1000): boolean {
+  // A monitor outlives Claude Code when VS Code closes (the bash processes between them stay), so a live
+  // monitor counts only while the Claude Code pid its session's handshake recorded is alive too.
+  const claudePid = Number(read(path.join(sessionsDir, `${id}.start`)).split('\n')[3]?.trim());
+  const claudeGone = claudePid > 0 && mtime(path.join(sessionsDir, `${id}.start`)) >= bootMs && !pidAlive(claudePid);
   // `.resuming`: a `jirallm resume <id>` waiting on its claude, also before that session's monitor is up.
   return [`${id}.monitor`, `${id}.resuming`].some((name) => {
+    if (name.endsWith('.monitor') && claudeGone) return false;
     const file = path.join(sessionsDir, name);
     const pid = Number(read(file));
-    if (!(pid > 0) || mtime(file) < bootMs) return false;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
+    return pid > 0 && mtime(file) >= bootMs && pidAlive(pid);
   });
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 type Task = Record<string, unknown> & { label?: string; detail?: string };

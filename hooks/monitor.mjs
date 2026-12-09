@@ -196,8 +196,31 @@ function heartbeat(id) {
   }
 }
 
+/**
+ * Claude Code is gone, e.g. VS Code was closed: the bash processes between it and this monitor outlive it,
+ * so a monitor left behind kept beating and holding its claim, the session counted as running, and
+ * `resume --last` and the folder-open tasks skipped it. Claude Code's pid: CLAUDE_PID, else the one the
+ * session's handshake recorded.
+ */
+function claudePidOf(id) {
+  if (CLAUDE_PID) return Number(CLAUDE_PID);
+  try {
+    return Number(readStart(path.join(sessionsDir, `${id}.start`)).claudePid) || 0;
+  } catch {
+    return 0;
+  }
+}
+const orphaned = (id) => {
+  const pid = claudePidOf(id);
+  return pid > 0 && !alive(pid);
+};
+
 const claimedAt = Date.now();
 for (let i = 0; ; i++) {
+  if (orphaned(session)) {
+    releaseOwn(session);
+    process.exit(0);
+  }
   // Check for a resume often at first (it follows the throwaway session within seconds), then each poll.
   if (given) {
     // Serves the session it was given.
