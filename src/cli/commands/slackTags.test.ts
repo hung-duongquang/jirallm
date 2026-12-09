@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SlackClient, SlackSearchMatch } from '../../lib/slack.js';
 import { toastXml } from './prStatus.js';
 import { jirallmTerminal } from './resume.js';
-import { handlePrompt, markTag, readTags, slackTagChanges } from './slackTags.js';
+import { bumpTagsOnReplies, handlePrompt, markTag, readTags, slackTagChanges } from './slackTags.js';
 
 const ME = 'U0ME';
 const NOW = Date.parse('2026-11-20T02:00:00Z');
@@ -112,5 +112,35 @@ describe('the VS Code extension', () => {
     const src = (await import('node:fs')).readFileSync(path.join(__dirname, '..', '..', '..', 'vscode', 'extension.js'), 'utf8');
     expect(src).toContain("const SLACK_DIR = /^[a-z0-9]{1,20}-\\d{16}$/;");
     expect(src).toContain('run(cwd, `jirallm slack:handle ${tag}`)');
+  });
+});
+
+describe('bumpTagsOnReplies', () => {
+  const setup = () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'jirallm-tags-'));
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jirallm-sess-'));
+    const tag = (d: string, extra = {}) => ({ dir: d, url: `https://s/${d}`, from: 'Trang', where: 'a group DM', text: 'tag', ts: '1', ...extra });
+    writeFileSync(path.join(dir, '.slack-tags.json'), JSON.stringify({ tags: [tag('c1-1000000000000001'), tag('c1-1000000000000002', { handledAt: 'x', dismissed: true })] }));
+    return { dir, sessions };
+  };
+
+  it('brings a tagged thread back on a reply by someone else, with the newest reply as text', () => {
+    const { dir, sessions } = setup();
+    const bumped = bumpTagsOnReplies(dir, [
+      'slack/c1-1000000000000002: 2 new replies in "x" — new: Trang: "first" · Phuong: "and then this?"',
+      'slack/c1-1000000000000001: 1 new reply (all by me) in "y" — new: Hung: "ok"',
+      'slack/c9-1000000000000009: 1 new reply in "not tagged" — new: Linh: "hi"',
+    ], { sessionsDir: sessions, now: Date.parse('2026-12-09T07:00:00Z') });
+    expect(bumped.map((t) => t.dir)).toEqual(['c1-1000000000000002']);
+    const top = readTags(dir).tags[0];
+    expect(top).toMatchObject({ dir: 'c1-1000000000000002', from: 'Phuong', text: 'and then this?', replies: 2, repliedAt: '2026-12-09T07:00:00.000Z' });
+    expect(top.handledAt).toBeUndefined();
+    expect(top.dismissed).toBeUndefined();
+  });
+
+  it('changes nothing without a matching reply line', () => {
+    const { dir, sessions } = setup();
+    expect(bumpTagsOnReplies(dir, ['ZOD-1: Comments changed'], { sessionsDir: sessions })).toEqual([]);
+    expect(readTags(dir).tags[0].dir).toBe('c1-1000000000000001');
   });
 });

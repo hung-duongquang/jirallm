@@ -16,7 +16,7 @@ import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
-import { slackTagChanges, type SlackTag } from './slackTags.js';
+import { bumpTagsOnReplies, slackTagChanges, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { extensionAvailable, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 
@@ -478,7 +478,7 @@ function toastTags(outputDir: string, tags: SlackTag[]): void {
   const workspace = path.dirname(path.resolve(outputDir));
   const vscode = extensionAvailable() && !installExtension();
   for (const t of tags.slice(-3)) {
-    toast(`${t.from} tagged you in ${t.where}`, [t.text], t.url, [
+    toast(t.repliedAt ? `${t.from} replied in ${t.where}, in a thread you were tagged in` : `${t.from} tagged you in ${t.where}`, [t.text], t.url, [
       ...(vscode ? [{ label: 'Handle in Claude', url: handleUri(t.dir, workspace) }] : []),
       { label: 'Open in Slack', url: t.url },
     ]);
@@ -1253,7 +1253,10 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     }
     const lastSlack = existsSync(slackMarker) ? Date.parse(readFileSync(slackMarker, 'utf8').trim()) : NaN;
     if (watchSlack && !(Date.now() - lastSlack < slackEvery * 60_000 - 30_000)) {
-      changes.push(...(await slackChanges(outputDir, opts.dryRun)));
+      const replies = await slackChanges(outputDir, opts.dryRun);
+      changes.push(...replies);
+      // A reply (no new tag) in a thread the user was tagged in brings it back to the inbox.
+      if (opts.tags && !opts.dryRun) toastTags(outputDir, bumpTagsOnReplies(outputDir, replies.map((c) => c.line)));
       // After the replies round: a thread it exports has no "new replies" to report twice.
       try {
         changes.push(...(await slackMentionChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun })));

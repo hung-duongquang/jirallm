@@ -1259,8 +1259,8 @@ function followed(s) {
 function renderTags() {
   if (!slackTags.length) return '';
   const rows = slackTags.slice(0, 10).map((t) => `<li class="tag-row">
-      <span class="meta">${ago(new Date(Number(t.ts) * 1000).toISOString())}</span>
-      <span style="flex:1"><b>${esc(t.from)}</b> in ${esc(t.where)}: ${esc(t.text)}</span>
+      <span class="meta">${ago(t.repliedAt ?? new Date(Number(t.ts) * 1000).toISOString())}</span>
+      <span style="flex:1"><b>${esc(t.from)}</b> in ${esc(t.where)}${t.replies ? ` <span class="meta" title="Replies in the thread since you were tagged, without a new tag">(+${t.replies} repl${t.replies === 1 ? "y" : "ies"})</span>` : ""}: ${esc(t.text)}</span>
       ${t.handledAt ? `<span class="read" title="A Claude session was started on it">✓ handled</span>` : ''}
       <a href="${esc(t.url)}" target="_blank" rel="noopener">Slack</a>
       <button class="tag-dismiss" data-tag="${esc(t.dir)}" title="Remove it from this list">Dismiss</button>

@@ -36,6 +36,9 @@ export type SlackTag = {
   /** When a session was started on it (`slack:handle`), or it was dismissed. */
   handledAt?: string;
   dismissed?: boolean;
+  /** Replies by others in the thread since the tag (no new tag needed): `from`/`text` are then the newest. */
+  replies?: number;
+  repliedAt?: string;
 };
 
 type TagsState = { me?: string; since?: string; tags: SlackTag[] };
@@ -139,6 +142,45 @@ export async function slackTagChanges(
     writeTags(outputDir, { ...state, me, since: String(Math.max(since, ...fresh.map((m) => Number(m.ts)))) });
   }
   return changes;
+}
+
+/**
+ * Follow-up replies in a tagged thread: people go on asking there without tagging again, and the
+ * tag search alone never saw them. For each thread watch line with new replies by others ("slack/<dir>:
+ * N new replies in … — new: Name: "…""), a thread in the inbox that no running session follows comes
+ * back to the top, unhandled, with the newest reply as its text. Returns the tags it brought back.
+ */
+export function bumpTagsOnReplies(
+  outputDir: string,
+  lines: string[],
+  opts: { sessionsDir?: string; now?: number } = {}
+): SlackTag[] {
+  const state = readTags(outputDir);
+  if (!state.tags.length) return [];
+  const followed = followedByRunning(opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions'));
+  const bumped: SlackTag[] = [];
+  for (const line of lines) {
+    const m = /^slack\/([\w-]+): (\d+) new repl(?:y|ies)\b/.exec(line);
+    if (!m || line.includes(' (all by me)')) continue;
+    const [, dir, n] = m;
+    const tag = state.tags.find((t) => t.dir === dir);
+    if (!tag || followed.has(`slack/${dir}`)) continue;
+    // The newest quoted reply: `… — new: Trang: "…" · Linh: "…"`.
+    const quotes = line.split(' — new:')[1]?.split(' · ') ?? [];
+    const last = /^\s*([^:]+): "(.*)"\s*$/.exec(quotes.at(-1) ?? '');
+    if (last) {
+      tag.from = last[1].trim();
+      tag.text = oneLine(last[2]);
+    }
+    tag.replies = (tag.replies ?? 0) + Number(n);
+    tag.repliedAt = new Date(opts.now ?? Date.now()).toISOString();
+    delete tag.handledAt;
+    delete tag.dismissed;
+    state.tags = [tag, ...state.tags.filter((t) => t !== tag)];
+    bumped.push(tag);
+  }
+  if (bumped.length) writeTags(outputDir, state);
+  return bumped;
 }
 
 /** Marks a tag handled or dismissed in the inbox; false when it is not there. */
