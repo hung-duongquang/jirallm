@@ -712,6 +712,8 @@ program
   .option('--forget', 'Do not bring this session back')
   .option('--last', 'Resume only the sessions that were open when VS Code closed or the machine went down, each in a VS Code terminal (else a terminal window)')
   .option('--if-last', 'With a session id: resume it only if it was open at the last shutdown (the VS Code folder-open tasks use this)')
+  .option('--all', 'With --last / --if-last: also the sessions that are done, idle or only waiting on others')
+  .option('--output-dir <path>', 'jira-export folder the verdicts read (default: the one in the session folder)')
   .addHelpText('after', `
 The jirallm plugin marks a session open when it starts and unmarks it when you end it (/exit,
 /clear, logout); a reboot or a closed window leaves it marked. The plugin keeps the VS Code tasks
@@ -719,6 +721,13 @@ of the workspace up to date, so after a reboot opening the folder starts one ter
 (VS Code asks once to allow automatic tasks). A session that is still running is not started twice.
 Each session's monitor leaves a heartbeat every minute, so the sessions whose heartbeats stopped
 together are the ones open at the last shutdown; a terminal closed earlier without /exit is left out.
+
+Each session gets a verdict from its tickets' status, its PRs (CI, threads waiting for your reply,
+changes requested), changes not handed to it yet and its last prompt: needs you, in progress,
+waiting on others, done, idle. --last and the folder-open tasks reopen only "needs you" and "in
+progress" (--all: every one): closing the others loses nothing, and news for them brings them back
+(the closed-sessions toast, and a line at your next prompt). The list ends with how many running
+sessions can be closed.
 
 Examples:
   $ jirallm resume                                   # the sessions left open

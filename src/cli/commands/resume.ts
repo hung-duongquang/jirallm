@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
+import { KEEP, sessionTriage, VERDICT_LABEL, type Triage, type Verdict } from './sessionTriage.js';
 import { firstPrompt } from './sessions.js';
+import { sessionKeys } from './statusLine.js';
+import { pendingCounts } from './watch.js';
 
 /**
  * Bringing Claude Code sessions back after a reboot. The plugin's SessionStart hook leaves
@@ -299,7 +302,21 @@ export function openJirallmWindow(cliArgs: string[], cwd: string, title: string)
   child.unref();
 }
 
-export type ResumeOptions = { vscode?: string; forget?: boolean; last?: boolean; ifLast?: boolean; sessionsDir?: string };
+export type ResumeOptions = { vscode?: string; forget?: boolean; last?: boolean; ifLast?: boolean; all?: boolean; outputDir?: string; sessionsDir?: string };
+
+/** The jira-export folder of a session: --output-dir, else the one in its folder or the current one. */
+function exportDirOf(cwd: string, opts: ResumeOptions): string {
+  if (opts.outputDir) return path.resolve(opts.outputDir);
+  const own = path.join(cwd, 'jira-export');
+  return existsSync(own) ? own : path.resolve('jira-export');
+}
+
+/** Whether the session is worth having open, and why. */
+function verdictOf(s: OpenSession, opts: ResumeOptions, sessionsDir: string): Triage {
+  const outputDir = exportDirOf(s.cwd, opts);
+  const keys = sessionKeys(s.id, sessionsDir);
+  return sessionTriage(outputDir, s.id, keys, pendingCounts(outputDir, s.id, keys).waiting, sessionsDir);
+}
 
 const localTime = (ms: number) => {
   const at = new Date(ms);
@@ -325,23 +342,38 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
     if (!list.length) return console.log('No Claude sessions left open.');
     const last = lastOpenIds(list, (s) => isRunning(s, sessionsDir));
     if (opts.last) {
-      const due = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id)));
-      if (!due.length) return console.log('No session from the last shutdown is waiting to be resumed.');
+      const down = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id)));
+      // Only what needs you or is in progress, unless --all: news for the others reopens them (closed-sessions toast).
+      const judged = down.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) }));
+      const due = judged.filter((j) => opts.all || KEEP.has(j.t.verdict)).map((j) => j.s);
+      const left = judged.filter((j) => !opts.all && !KEEP.has(j.t.verdict));
+      for (const j of left) console.log(`Left closed (${VERDICT_LABEL[j.t.verdict]}): ${j.s.title.slice(0, 50)} — ${j.t.why}  [jirallm resume ${j.s.id}]`);
+      if (!due.length) return console.log(left.length ? 'Nothing from the last shutdown needs you now (--all resumes them anyway).' : 'No session from the last shutdown is waiting to be resumed.');
       if (!last) console.log('No heartbeats yet (they start with plugin 0.60): resuming every session marked open.');
       for (const s of due) openInTerminal(s.id, s.title);
       return console.log(`Resuming ${due.length} session(s): ${due.map((s) => s.title.slice(0, 40)).join('; ')}`);
     }
-    for (const s of list) {
+    const order: Verdict[] = ['act', 'working', 'waiting', 'done', 'idle'];
+    const judged = list.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) })).sort((a, b) => order.indexOf(a.t.verdict) - order.indexOf(b.t.verdict));
+    for (const { s, t } of judged) {
       const state = isRunning(s.id, sessionsDir) ? 'running' : last?.has(s.id) ? 'open at last shutdown' : 'not running';
-      const alive = s.aliveAt ? `  last alive ${localTime(s.aliveAt)}` : '';
-      console.log(`${s.id}  ${localTime(s.lastActivity)}  ${state}  ${s.title}${alive}`);
+      console.log(`${s.id}  ${state.padEnd(21)}  ${VERDICT_LABEL[t.verdict].padEnd(28)}  ${s.title.slice(0, 60)}\n    ${t.why}  (last written ${localTime(s.lastActivity)})`);
     }
+    const close = judged.filter((j) => !KEEP.has(j.t.verdict) && isRunning(j.s.id, sessionsDir)).length;
+    if (close) console.log(`
+${close} running session(s) can be closed (/exit): nothing is lost, and news for them brings them back (toast + a line at your next prompt).`);
     return;
   }
   if (opts.ifLast) {
     const last = lastOpenIds(openSessions(sessionsDir), (s) => isRunning(s, sessionsDir));
     if (last && !last.has(id)) {
       console.log(`Session ${id} was not open at the last shutdown, so it is not resumed (without --if-last it is).`);
+      return;
+    }
+    const s = openSessions(sessionsDir).find((o) => o.id === id);
+    const t = s && !opts.all ? verdictOf(s, opts, sessionsDir) : undefined;
+    if (t && !KEEP.has(t.verdict)) {
+      console.log(`Session ${id} is left closed (${VERDICT_LABEL[t.verdict]}): ${t.why}. News for it brings it back; jirallm resume ${id} opens it now.`);
       return;
     }
   }

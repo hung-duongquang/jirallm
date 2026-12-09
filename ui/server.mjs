@@ -526,7 +526,9 @@ async function handle(req, res) {
         // Code takes the links in order. Those active since this boot (they may still be open) only with includeMaybe.
         const body = await readJsonBody(req);
         const list = lib.claudeSessions(resolveOutputDir(body.dir));
-        const due = list.filter((s) => s.lastOpen && !s.running && (body.includeMaybe || !s.maybeRunning)).sort((a, b) => String(a.lastActivity).localeCompare(String(b.lastActivity)));
+        // Only what needs you or is in progress (the triage), unless body.all: news for the others brings them back.
+        const keep = (s) => body.all || !s.triage || s.triage.verdict === 'act' || s.triage.verdict === 'working';
+        const due = list.filter((s) => s.lastOpen && !s.running && keep(s) && (body.includeMaybe || !s.maybeRunning)).sort((a, b) => String(a.lastActivity).localeCompare(String(b.lastActivity)));
         const skipped = body.includeMaybe ? 0 : list.filter((s) => s.lastOpen && !s.running && s.maybeRunning).length;
         if (!due.length) {
           sendJson(res, 200, { ok: true, opened: 0, skipped });

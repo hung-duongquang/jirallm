@@ -2,6 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { isMarkedOpen, isRunning, lastOpenIds } from './resume.js';
+import { sessionTriage, type Triage } from './sessionTriage.js';
 import { sessionKeys } from './statusLine.js';
 import { deliveryAckPath, deliveryLogPath, pendingCounts, readAck, readDeliveries, type Delivery } from './watch.js';
 
@@ -31,6 +32,8 @@ export type SessionOverview = {
   reply?: string;
   readAt?: string;
   deliveries: SessionDelivery[];
+  /** Whether it is worth having open, and why (sessionTriage). */
+  triage: Triage;
   /** Items another running session follows too (markShared). */
   shared?: { item: string; with: string }[];
 };
@@ -155,6 +158,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     if (!live && !reopen && (!log.length || last < cutoff)) continue;
     const keys = sessionKeys(id, sessionsDir);
     const ack = readAck(outputDir, id);
+    const waiting = pendingCounts(outputDir, id, keys).waiting;
     out.push({
       id,
       title: read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
@@ -167,7 +171,8 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       ...(aliveAt && { aliveAt }),
       maybeRunning:!running && wrote >= now - os.uptime() * 1000,
       lastActivity: new Date(last).toISOString(),
-      waiting: pendingCounts(outputDir, id, keys).waiting,
+      waiting,
+      triage: sessionTriage(outputDir, id, keys, waiting, sessionsDir, now),
       ...(ack?.reply && { reply: ack.reply }),
       ...(ack && { readAt: ack.at }),
       deliveries: log
