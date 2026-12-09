@@ -232,6 +232,15 @@ export function bumpTagsOnReplies(
   return bumped;
 }
 
+/** Tags in the inbox nobody took yet (not handed over, handled, dismissed or being triaged), from the last 2 hours. */
+export function pendingTriage(tags: SlackTag[], now = Date.now()): SlackTag[] {
+  return tags.filter((t) => {
+    if (t.routedTo || t.handledAt || t.dismissed || t.triagingAt) return false;
+    const at = t.repliedAt ? Date.parse(t.repliedAt) : Number(t.ts) * 1000;
+    return now - at < FIRST_LOOK_BACK_MS;
+  });
+}
+
 /** Changes fields of one tag in the inbox; false when it is not there. */
 export function updateTag(outputDir: string, dir: string, fields: Partial<SlackTag>): boolean {
   const state = readTags(outputDir);

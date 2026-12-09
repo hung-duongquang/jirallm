@@ -16,7 +16,7 @@ import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
-import { bumpTagsOnReplies, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
+import { bumpTagsOnReplies, pendingTriage, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { extensionAvailable, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 
@@ -482,7 +482,11 @@ async function forMeChanges(outputDir: string, profile: ResolvedProfile): Promis
 function surfaceTags(outputDir: string, tags: SlackTag[], autoHandle?: boolean): void {
   if (!autoHandle) return toastTags(outputDir, tags);
   toastTags(outputDir, tags.filter((t) => t.routedTo));
-  for (const t of tags.filter((x) => !x.routedTo)) {
+  // Also recent tags nobody handled yet: one that came in while auto-handle was off (or just before it
+  // was turned on, 2026-12-09) would otherwise wait for a click.
+  const fresh = tags.filter((x) => !x.routedTo);
+  const pending = pendingTriage(readTags(outputDir).tags).filter((p) => !fresh.some((f) => f.dir === p.dir));
+  for (const t of [...fresh, ...pending]) {
     updateTag(outputDir, t.dir, { triagingAt: new Date().toISOString() });
     const child = spawn(process.execPath, [process.argv[1]!, 'slack:triage', t.dir, '--output-dir', path.resolve(outputDir)], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();

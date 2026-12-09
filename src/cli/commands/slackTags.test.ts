@@ -169,3 +169,21 @@ describe('bumpTagsOnReplies', () => {
     expect(readTags(dir).tags[0].dir).toBe('c1-1000000000000001');
   });
 });
+
+describe('pendingTriage', () => {
+  it('recent tags nobody took yet', async () => {
+    const { pendingTriage } = await import('./slackTags.js');
+    const now = Date.parse('2026-12-09T07:30:00Z');
+    const base = { url: 'u', from: 'Trang', where: 'a DM', text: 't' };
+    const ts = (iso: string) => String(Date.parse(iso) / 1000);
+    const tags = [
+      { ...base, dir: 'fresh', ts: ts('2026-12-09T07:27:00Z') },
+      { ...base, dir: 'old', ts: ts('2026-12-09T04:00:00Z') },
+      { ...base, dir: 'old-but-replied', ts: ts('2026-12-08T04:00:00Z'), repliedAt: '2026-12-09T07:00:00Z' },
+      { ...base, dir: 'routed', ts: ts('2026-12-09T07:27:00Z'), routedTo: { session: 's', key: 'ZOD-1' } },
+      { ...base, dir: 'triaging', ts: ts('2026-12-09T07:27:00Z'), triagingAt: 'x' },
+      { ...base, dir: 'dismissed', ts: ts('2026-12-09T07:27:00Z'), dismissed: true },
+    ];
+    expect(pendingTriage(tags, now).map((t) => t.dir)).toEqual(['fresh', 'old-but-replied']);
+  });
+});
