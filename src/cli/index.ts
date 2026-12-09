@@ -1993,6 +1993,12 @@ Office sign-in, so no SharePoint cookie is needed (Windows with Microsoft 365 on
 their text, tables and speaker notes; Word gives headings, lists and tables; Excel gives one table
 per sheet. With --output-dir the original file is saved next to document.md.
 
+Videos (meeting recordings: /:v:/ sharing links, stream.aspx, .mp4 paths) give their transcript,
+one paragraph per speaker turn with its time; Teams writes one only when transcription was on.
+A recording in someone's OneDrive lives on <tenant>-my.sharepoint.com, which needs its own
+session: \`jirallm sharepoint:auth --site https://<tenant>-my.sharepoint.com\`. With --output-dir:
+<dir>/sharepoint/video-<title>/transcript.md.
+
 Examples:
   $ jirallm sharepoint https://contoso.sharepoint.com/sites/Intranet/SitePages/Expenses.aspx
   $ jirallm sharepoint <url> --output-dir ./jira-export
@@ -2062,13 +2068,15 @@ program
   .description('Store a SharePoint browser session (FedAuth/rtFa cookies) in the OS keychain and check it')
   .option('--check', 'Only check the stored session')
   .option('--remove', 'Remove the stored session')
+  .option('--site <url>', 'The site to store (or --check) a session for: cookies are per host, so OneDrive (<tenant>-my.sharepoint.com, meeting recordings) needs its own')
   .addHelpText('after', `
 Paste "Copy as cURL" (or the Cookie header) of any request to the site from your browser's
 DevTools; only the FedAuth and rtFa cookies are kept. The session lasts as long as the browser
 sign-in does; run this again when commands report an expired session. SHAREPOINT_COOKIE and
-SHAREPOINT_URL work too when nothing is stored.
+SHAREPOINT_URL work too when nothing is stored (per host: SHAREPOINT_COOKIE_<HOST>, e.g.
+SHAREPOINT_COOKIE_CONTOSO_MY_SHAREPOINT_COM).
 `)
-  .action(async (opts: { check?: boolean; remove?: boolean }) => {
+  .action(async (opts: { check?: boolean; remove?: boolean; site?: string }) => {
     try { await runSharePointAuth(opts); } catch (err) { exitOnError(err); }
   });
 

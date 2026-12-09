@@ -45,11 +45,20 @@ export async function hasSharePointAuth(): Promise<boolean> {
   return Boolean(await getSecret(SHAREPOINT_COOKIE_ACCOUNT, 'SHAREPOINT_COOKIE'));
 }
 
+/**
+ * The keychain entry of a host's own session. SharePoint cookies are per host: the team sites
+ * (<tenant>.sharepoint.com) and everyone's OneDrive, where Teams keeps meeting recordings
+ * (<tenant>-my.sharepoint.com), each need one.
+ */
+export const hostCookieAccount = (origin: string) => `${SHAREPOINT_COOKIE_ACCOUNT}:${new URL(origin).hostname.toLowerCase()}`;
+/** Its environment variable: SHAREPOINT_COOKIE_TOPICUS_MY_SHAREPOINT_COM for https://topicus-my.sharepoint.com. */
+export const hostCookieEnv = (origin: string) => `SHAREPOINT_COOKIE_${new URL(origin).hostname.replace(/\W/g, "_").toUpperCase()}`;
+
 export async function loadSharePointAuth(urlHint?: string): Promise<SharePointAuth> {
-  const cookie = await getSecret(SHAREPOINT_COOKIE_ACCOUNT, 'SHAREPOINT_COOKIE');
-  if (!cookie) throw new Error('No SharePoint session. Run `jirallm sharepoint:auth` (or set SHAREPOINT_COOKIE).');
   const origin = (urlHint && parseOrigin(urlHint)) ?? parseOrigin((await getSecret(SHAREPOINT_URL_ACCOUNT, 'SHAREPOINT_URL')) ?? '');
   if (!origin) throw new Error('No SharePoint site known. Run `jirallm sharepoint:auth` or pass a full https://<tenant>.sharepoint.com URL.');
+  const cookie = (await getSecret(hostCookieAccount(origin), hostCookieEnv(origin))) ?? (await getSecret(SHAREPOINT_COOKIE_ACCOUNT, 'SHAREPOINT_COOKIE'));
+  if (!cookie) throw new Error(`No SharePoint session for ${origin}. Run \`jirallm sharepoint:auth\` with a URL on ${origin} (or set SHAREPOINT_COOKIE).`);
   return { cookie: parseCookieInput(cookie), origin };
 }
 

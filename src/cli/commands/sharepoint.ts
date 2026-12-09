@@ -8,6 +8,7 @@ import {
   exportSharePointPage,
   fetchSharePointPage,
   hasSharePointAuth,
+  hostCookieAccount,
   loadSharePointAuth,
   parseCookieInput,
   parseOrigin,
@@ -18,6 +19,7 @@ import {
 import { exportOfficeDocument, extractOfficeDocument, parseOfficeLink, renderOfficeDocument, type OfficeLink } from '../../lib/sharepointOffice.js';
 import { describeEditResults, editNeedsAttention, editPowerPoint, validateEdits, type SlideEdit } from '../../lib/sharepointOfficeEdit.js';
 import { readFileSync } from 'node:fs';
+import { fetchVideoTranscript, isVideoLink, saveTranscript } from '../../lib/sharepointVideo.js';
 import { printJson } from '../jsonOutput.js';
 
 export type SharePointOptions = { outputDir?: string; images?: boolean; copy?: boolean; json?: boolean };
@@ -27,6 +29,7 @@ export type SharePointOptions = { outputDir?: string; images?: boolean; copy?: b
  * <dir>/sharepoint/<site>-<page>/page.md and downloads its images next to it.
  */
 export async function runSharePoint(url: string, opts: SharePointOptions): Promise<void> {
+  if (isVideoLink(url)) return runSharePointVideo(url, opts);
   const office = parseOfficeLink(url);
   if (office) return runSharePointOffice(url, office, opts);
   if (opts.outputDir && !opts.json) {
@@ -43,6 +46,22 @@ export async function runSharePoint(url: string, opts: SharePointOptions): Promi
     return;
   }
   process.stdout.write(renderSharePointPage(url, link, item).markdown);
+}
+
+/** A meeting recording or other video: its transcript (Teams writes one when transcription was on). */
+async function runSharePointVideo(url: string, opts: SharePointOptions): Promise<void> {
+  const client = new SharePointClient(await loadSharePointAuth(url));
+  const t = await fetchVideoTranscript(client, url);
+  if (opts.json) {
+    printJson(t);
+    return;
+  }
+  if (opts.outputDir) {
+    const saved = saveTranscript(opts.outputDir, t);
+    console.log(`✓ ${t.title}: ${saved.path} (${saved.changed ? 'updated' : 'unchanged'}, transcript)`);
+    return;
+  }
+  process.stdout.write(t.markdown);
 }
 
 /** Office documents open in the local Office app with the user's own sign-in (no cookie needed). */
@@ -134,7 +153,8 @@ export async function runSharePointSearch(query: string, opts: SharePointSearchO
   for (const h of hits) console.log(cols.map((c) => h[c].replace(/\t/g, ' ')).join('\t'));
 }
 
-export async function runSharePointAuth(opts: { remove?: boolean; check?: boolean }): Promise<void> {
+export async function runSharePointAuth(opts: { remove?: boolean; check?: boolean; site?: string }): Promise<void> {
+  let checkOrigin = opts.site;
   if (opts.remove) {
     const a = await removeSecret(SHAREPOINT_COOKIE_ACCOUNT);
     const b = await removeSecret(SHAREPOINT_URL_ACCOUNT);
@@ -146,7 +166,7 @@ export async function runSharePointAuth(opts: { remove?: boolean; check?: boolea
     const site = await text({
       message: 'SharePoint site URL (any page of it)',
       placeholder: 'https://contoso.sharepoint.com/sites/Intranet',
-      initialValue: (await getSecret(SHAREPOINT_URL_ACCOUNT, 'SHAREPOINT_URL')) ?? '',
+      initialValue: opts.site ?? (await getSecret(SHAREPOINT_URL_ACCOUNT, 'SHAREPOINT_URL')) ?? '',
       validate: (v) => (parseOrigin(v ?? '') ? undefined : 'Expected https://<tenant>.sharepoint.com/…'),
     });
     if (isCancel(site)) {
@@ -169,11 +189,20 @@ export async function runSharePointAuth(opts: { remove?: boolean; check?: boolea
       cancel('Cancelled.');
       return;
     }
-    await setSecret(SHAREPOINT_URL_ACCOUNT, site.trim());
-    await setSecret(SHAREPOINT_COOKIE_ACCOUNT, parseCookieInput(pasted));
-    outro('Stored in the OS keychain (only the FedAuth and rtFa cookies).');
+    const origin = parseOrigin(site)!;
+    const cookie = parseCookieInput(pasted);
+    // Cookies are per host: a OneDrive host (<tenant>-my, meeting recordings) gets its own entry and
+    // leaves the default site (pages, search) as it was.
+    await setSecret(hostCookieAccount(origin), cookie);
+    const defaultOrigin = parseOrigin((await getSecret(SHAREPOINT_URL_ACCOUNT, 'SHAREPOINT_URL')) ?? '');
+    if (!defaultOrigin || defaultOrigin === origin || !/-my\.sharepoint\.com$/i.test(origin)) {
+      await setSecret(SHAREPOINT_URL_ACCOUNT, site.trim());
+      await setSecret(SHAREPOINT_COOKIE_ACCOUNT, cookie);
+    }
+    outro(`Stored in the OS keychain for ${origin} (only the FedAuth and rtFa cookies).`);
+    checkOrigin = origin;
   }
-  const client = new SharePointClient(await loadSharePointAuth());
+  const client = new SharePointClient(await loadSharePointAuth(checkOrigin));
   const me = await client.json<{ Title?: string; Email?: string }>(`${client.origin}/_api/web/currentuser?$select=Title,Email`);
   console.log(`SharePoint OK: ${me.Title ?? '?'} <${me.Email ?? '?'}> on ${client.origin}`);
 }
