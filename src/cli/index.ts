@@ -714,6 +714,7 @@ program
   .option('--if-last', 'With a session id: resume it only if it was open at the last shutdown (the VS Code folder-open tasks use this)')
   .option('--all', 'With --last / --if-last: also the sessions that are done, idle or only waiting on others')
   .option('--output-dir <path>', 'jira-export folder the verdicts read (default: the one in the session folder)')
+  .option('--remote-control <on|off>', 'Start resumed sessions that need you or are in progress with Remote Control (claude --remote-control), so they can be reached from claude.ai/code or the phone; a lasting setting')
   .addHelpText('after', `
 The jirallm plugin marks a session open when it starts and unmarks it when you end it (/exit,
 /clear, logout); a reboot or a closed window leaves it marked. The plugin keeps the VS Code tasks

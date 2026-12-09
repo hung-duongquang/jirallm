@@ -310,7 +310,26 @@ export function openJirallmWindow(cliArgs: string[], cwd: string, title: string)
   child.unref();
 }
 
-export type ResumeOptions = { vscode?: string; forget?: boolean; last?: boolean; ifLast?: boolean; all?: boolean; outputDir?: string; sessionsDir?: string };
+export type ResumeOptions = {
+  vscode?: string; forget?: boolean; last?: boolean; ifLast?: boolean; all?: boolean; outputDir?: string; sessionsDir?: string;
+  /** 'on' / 'off': whether resumed sessions that need you or are in progress start with Remote Control. */
+  remoteControl?: string;
+  /** Where that setting lives (tests). */
+  remoteControlFile?: string;
+};
+
+/** Marker file: present = resumed active sessions start with `--remote-control`. */
+export const remoteControlFile = () => path.join(os.homedir(), '.config', 'jirallm', 'remote-control');
+
+/** The Remote Control name of a session: its title, without characters a shell would read. */
+export function remoteControlName(title: string): string {
+  return title.replace(/[^\p{L}\p{N} .,:#()_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'claude';
+}
+
+/** The command line that resumes a session, with Remote Control when asked for. */
+export function claudeResumeCommand(id: string, remoteName?: string): string {
+  return remoteName ? `claude --resume ${id} --remote-control "${remoteControlName(remoteName)}"` : `claude --resume ${id}`;
+}
 
 /** The jira-export folder of a session: --output-dir, else the one in its folder or the current one. */
 function exportDirOf(cwd: string, opts: ResumeOptions): string {
@@ -342,6 +361,19 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
     const r = refreshVsCodeTasks(path.resolve(opts.vscode), sessionsDir);
     if (r.error) throw new Error(r.error);
     console.log(r.changed ? `${r.file}: ${r.count} session task(s) written.` : `${r.file}: up to date (${r.count} session(s)).`);
+    return;
+  }
+  const rcFile = opts.remoteControlFile ?? remoteControlFile();
+  if (opts.remoteControl !== undefined) {
+    const on = /^(on|true|yes|1)$/i.test(opts.remoteControl);
+    if (!on && !/^(off|false|no|0)$/i.test(opts.remoteControl)) throw new Error('--remote-control takes on or off.');
+    if (on) {
+      mkdirSync(path.dirname(rcFile), { recursive: true });
+      writeFileSync(rcFile, 'on\n');
+    } else if (existsSync(rcFile)) unlinkSync(rcFile);
+    console.log(on
+      ? 'Remote Control on: sessions that need you or are in progress start with --remote-control when jirallm resumes them (folder-open tasks, Resume last open, jirallm resume <id>). Running sessions: type /remote-control there.'
+      : 'Remote Control off: resumed sessions start without it.');
     return;
   }
   if (opts.forget) return;
@@ -408,7 +440,13 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   };
   // Ctrl+C belongs to Claude (cancel, twice to quit); this process only waits for it.
   process.on('SIGINT', () => {});
-  const child = spawn(`claude --resume ${id}`, { cwd, stdio: 'inherit', shell: true });
+  // Remote Control (when turned on) for a session that needs you or is in progress: reachable from the phone.
+  let remoteName: string | undefined;
+  if (existsSync(rcFile)) {
+    const s = openSessions(sessionsDir).find((o) => o.id === id);
+    if (s && KEEP.has(verdictOf(s, opts, sessionsDir).verdict)) remoteName = s.title;
+  }
+  const child = spawn(claudeResumeCommand(id, remoteName), { cwd, stdio: 'inherit', shell: true });
   await new Promise<void>((resolve) => {
     child.on('exit', (code) => {
       dropResuming();
