@@ -121,6 +121,15 @@ describe('prompt hook', () => {
     expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
   });
 
+  it('takes nothing over when the user asks which session has it', () => {
+    const { sessions, env } = workspace();
+    writeFileSync(path.join(sessions, 's2.monitor'), String(process.pid));
+    writeFileSync(path.join(sessions, 's2.follow'), 'slack/c1-1700000000000001');
+    promptHook(env, "https://ws.slack.com/archives/C1/p1700000000000001 has update but I don't know which claude session working on it");
+    expect(existsSync(path.join(sessions, 's1.follow'))).toBe(false);
+    expect(readFileSync(path.join(sessions, 's2.follow'), 'utf8')).toBe('slack/c1-1700000000000001');
+  });
+
   it('follows nothing a prompt about another session (named by id) links', () => {
     const { sessions, env } = workspace();
     promptHook(env, 'I had to notify `469bd1fc-15d0-4c86-bca1-5ced0eb1d3b1` https://ws.slack.com/archives/C1/p1700000000000001 about ZOD-1');

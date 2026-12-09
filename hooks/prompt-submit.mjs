@@ -139,10 +139,12 @@ const SLACK_FILE = /https:\/\/[\w-]+\.slack\.com\/files\/[A-Z0-9]+\/F[A-Z0-9]+[^
 /**
  * The prompt hands its links to another session ("leave to another claude session", "for a new session")
  * or is about one it names by id ("I had to notify `469bd1fc-…` <thread link>"): following them here
- * took that thread from the session that worked on it, which then stopped hearing its replies.
+ * took that thread from the session that worked on it, which then stopped hearing its replies. Also a
+ * question about who has it ("<link> has update but I don't know which claude session working on it"):
+ * that took the thread from the session working on it, the one the user was looking for.
  */
 const ELSEWHERE =
-  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac)\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
 /** A Confluence page link: …/wiki/spaces/<S>/pages/<id>/… or …/wiki/pages/viewpage.action?pageId=<id>. */
 const CONFLUENCE_PAGE = /https:\/\/[\w.-]+\/wiki\/(?:spaces\/[^/\s]+\/pages\/(\d+)|pages\/viewpage\.action\?(?:[^\s#]*&)?pageId=(\d+))[^\s<>)"'\]]*/gi;
