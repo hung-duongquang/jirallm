@@ -62,6 +62,7 @@ import { runPrContext, type PrContextOptions } from './commands/prContext.js';
 import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
+import { runNotify, type NotifyOptions } from './commands/notify.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
 import {
@@ -2273,6 +2274,14 @@ Examples:
 `)
   .action((keys: string[], opts: StateOptions) => {
     try { runState(keys, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('notify <text...>')
+  .description('Show a toast on this computer for something a teammate asked you ("<KEY> · <who>: <ask> → <what the session does>"); Claude sends the same to the phone with PushNotification')
+  .option('--url <url>', 'Link the toast opens (the Slack thread, the PR)')
+  .action((words: string[], opts: NotifyOptions) => {
+    try { runNotify(words, opts); } catch (err) { exitOnError(err); }
   });
 
 program
