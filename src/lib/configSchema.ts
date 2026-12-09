@@ -84,6 +84,7 @@ export const workflowRawSchema = z
     review_skill: z.string().min(1).optional(),
     ai_test_status: z.string().min(1).optional(),
     after_ai_test_status: z.string().min(1).optional(),
+    after_ai_test_assignee: z.string().min(1).optional(),
     workspace: z.string().min(1).optional(),
   })
   .strict();

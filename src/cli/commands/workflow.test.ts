@@ -15,12 +15,14 @@ describe('describeWorkflow', () => {
       review_skill: 'ai-review',
       ai_test_status: 'Waiting for AI test',
       after_ai_test_status: 'Beoordeling',
+      after_ai_test_assignee: 'the tester',
       workspace: '/nowhere/acme-ai-workspace',
     });
     expect(text).toContain('`test-with-evidence`');
     expect(text).toContain('`ai-review`');
     expect(text).toContain('`Waiting for AI test` = waiting for the AI test');
     expect(text).toContain('`Beoordeling`');
+    expect(text).toContain('assigned to the tester');
     expect(text).toContain('not found on this machine');
     expect(text).toContain('get_skill');
   });

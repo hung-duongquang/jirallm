@@ -2279,7 +2279,7 @@ program
   .command('workflow')
   .description('The team\'s own way of testing and reviewing (its AI toolkit\'s skills, AI-test statuses, AI workspace): print it, or change it with --set')
   .option('--org <name>', 'Organization (default: the only one)')
-  .option('--set <key=value...>', 'Set test_skill, review_skill, ai_test_status, after_ai_test_status or workspace; key= removes it')
+  .option('--set <key=value...>', 'Set test_skill, review_skill, ai_test_status, after_ai_test_status, after_ai_test_assignee or workspace; key= removes it')
   .option('--json', 'Print as JSON')
   .addHelpText('after', `
 Kept per org in the jirallm config ([orgs.<org>.workflow]). The test and review flows run this first:

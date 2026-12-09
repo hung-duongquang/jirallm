@@ -12,10 +12,11 @@ export type Workflow = {
   review_skill?: string;
   ai_test_status?: string;
   after_ai_test_status?: string;
+  after_ai_test_assignee?: string;
   workspace?: string;
 };
 
-export const WORKFLOW_KEYS = ['test_skill', 'review_skill', 'ai_test_status', 'after_ai_test_status', 'workspace'] as const;
+export const WORKFLOW_KEYS = ['test_skill', 'review_skill', 'ai_test_status', 'after_ai_test_status', 'after_ai_test_assignee', 'workspace'] as const;
 
 /** What the agent does with it: one line per configured key. */
 export function describeWorkflow(org: string, w: Workflow): string {
@@ -26,7 +27,8 @@ export function describeWorkflow(org: string, w: Workflow): string {
   if (w.ai_test_status || w.after_ai_test_status) {
     lines.push(
       `- AI test statuses: ${w.ai_test_status ? `\`${w.ai_test_status}\` = waiting for the AI test` : '(no waiting status)'}` +
-        `${w.after_ai_test_status ? `; when every case passed and the evidence is on the ticket: \`${w.after_ai_test_status}\` (a person assesses it)` : ''}. Jira writes: ask first.`
+        `${w.after_ai_test_status ? `; when every case passed and the evidence is on the ticket: \`${w.after_ai_test_status}\` (a person assesses it)` : ''}` +
+        `${w.after_ai_test_assignee ? `, assigned to ${w.after_ai_test_assignee}` : ''}. Put a short summary on top of the evidence: the person reads that first. Jira writes: ask first.`
     );
   }
   if (w.workspace) {
