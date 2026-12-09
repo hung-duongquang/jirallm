@@ -9,4 +9,12 @@
 
 People who prefer a screen use the same files through `jirallm ui`: pick a ticket, then **Test report** (edit cases, Pass/Fail/Blocked with pasted screenshots, Preview, Publish). A report title must be unique in the space; an existing page is never overwritten.
 
+### The AI test with evidence (when the team has one)
+
+Some teams test every change with AI before a person does, and the person then assesses the proof (the risk) instead of clicking through it. When the session has the team's own skill for it (healthcare-ai-toolkit's `test-with-evidence`, from the team's AI workspace), use that skill: it holds the team's local stack, logins, ports and evidence rules. jirallm then only exports the ticket and follows its changes. Without it, the same rules with the steps above:
+- **Write the scenarios before running anything.** Every acceptance criterion is at least one case, and **every non-happy path is a case of its own**: validation (missing, malformed, too long), permissions (wrong role, no login, another organisation's record: the screen and the API's refusal), empty and boundary values, errors from external systems, double click or resubmit, back after an error. A group that does not apply gets one line under the table with the reason. A criterion that cannot be tested as written is a finding too.
+- **Evidence per case**: a screenshot or short video (Playwright), or for an API, a CLI or a message the request and response; attach it with `qa result --evidence`. No evidence, no pass.
+- **Test, don't fix**: what does not work is a finding (a comment or a bug, with the steps to reproduce); suggestions go under the table and block nothing. Say what was not tested and why.
+- **Statuses**: a ticket in `Waiting for AI test` is parked for this test; when every case passed and the evidence is on the ticket, it goes to `Beoordeling` (assessment by a person). Both are Jira writes: ask first. A team that does not use these statuses keeps its own flow.
+
 Every write command accepts `--dry-run`: use it when unsure. `start` runs git before touching Jira, so a failed worktree leaves the issue unchanged.
