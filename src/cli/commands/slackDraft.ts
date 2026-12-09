@@ -56,7 +56,9 @@ export class SlackDrafts {
       const res = await this.call<{ draft?: Draft }>('drafts.update', { ...body, draft_id: old.id, client_last_updated_ts: padDraftTs(old.last_updated_ts) });
       return { id: res.draft?.id ?? old.id, updated: true };
     }
-    const res = await this.call<{ draft?: Draft }>('drafts.create', { ...body, is_from_composer: 'true' });
+    // Slack's own apps mark a thread reply draft is_from_composer=false; with true, Slack desktop opened a
+    // thread draft in the channel's composer (2026-12-09). A channel message draft keeps true.
+    const res = await this.call<{ draft?: Draft }>('drafts.create', { ...body, is_from_composer: dest.thread_ts ? 'false' : 'true' });
     return { id: res.draft?.id ?? '?', updated: false };
   }
 
@@ -90,5 +92,5 @@ export async function runSlackDraft(url: string, text: string | undefined, opts:
   if (!body?.trim()) throw new Error('No text: pass it as an argument or with --file <path>.');
   const { updated } = await drafts.save(dest, body);
   console.log(toSlackText(body));
-  console.log(`\n✓ ${updated ? 'Updated the draft' : 'Saved a draft'} (${where}) in your Slack Drafts: nothing was sent. Read it in Slack and send it from there.`);
+  console.log(`\n✓ ${updated ? 'Updated the draft' : 'Saved a draft'} (${where}) in your Slack Drafts: nothing was sent. Read it in Slack and send it from there. Slack apps already open may only show it after a reload (Ctrl+R) or on reopening: tell the user so.`);
 }

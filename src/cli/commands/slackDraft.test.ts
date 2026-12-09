@@ -78,7 +78,7 @@ describe('slack:draft', () => {
     expect(method).toBe('drafts.create');
     expect(JSON.parse(params.destinations!)).toEqual([dest]);
     expect(JSON.parse(params.blocks!)[0].elements[0].elements[1]).toEqual({ type: 'text', text: 'there', style: { bold: true } });
-    expect(params.is_from_composer).toBe('true');
+    expect(params.is_from_composer).toBe('false'); // a thread reply, as Slack's apps mark it
 
     const b = fake([{ id: 'Dold', destinations: [{ channel_id: 'C1', thread_ts: '1793000000.000100' }], last_updated_ts: '1700000000.5' }]);
     expect(await new SlackDrafts(b.client).save(dest, 'v2')).toEqual({ id: 'Dnew', updated: true });
