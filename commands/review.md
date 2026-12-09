@@ -9,6 +9,6 @@ Review PR $ARGUMENTS with the jirallm skill. Load the skill, read its `reference
 2. If I reviewed this PR before, run `jirallm review-history <pr> --repo <repo>` first and review only what changed since, plus the open threads. Never raise a resolved or settled point again.
 3. Slack (if set up): `slack:search` with the key, parent key and `pull/<pr>`, and read the relevant threads in full (`--since <my last review>` on a re-review; never cut the output).
 4. Check the diff against every acceptance criterion and the Slack decisions. Start with where to look (the riskiest places, file:line and why; skip what the repo's review triage already said), then report findings by severity, each with file:line, and name the thread when a finding rests on it.
-   With the healthcare-ai `get_skill` tool in the session, load `ai-review` with it yourself (unasked) and apply its checklist too.
+   When `jirallm workflow` names a review skill and the session has the `get_skill` tool, load it yourself (unasked) and apply its checklist too.
 
 Posting the review on GitHub is a write: show the draft and ask first. Afterwards save settled points with `jirallm note <KEY> "PR #<pr>: …"`.

@@ -74,6 +74,20 @@ const exportRawSchema = z
   })
   .strict();
 
+/**
+ * The team's own way of testing and reviewing, when it has one (`jirallm workflow`): skills its AI
+ * toolkit serves over MCP (`get_skill`), the Jira statuses around an AI test, and the team's AI workspace.
+ */
+export const workflowRawSchema = z
+  .object({
+    test_skill: z.string().min(1).optional(),
+    review_skill: z.string().min(1).optional(),
+    ai_test_status: z.string().min(1).optional(),
+    after_ai_test_status: z.string().min(1).optional(),
+    workspace: z.string().min(1).optional(),
+  })
+  .strict();
+
 const orgRawSchema = z
   .object({
     base_url: baseUrlSchema,
@@ -83,6 +97,7 @@ const orgRawSchema = z
     confluence_urls: z.array(z.url()).optional(),
     video_frames: videoFramesRawSchema.optional(),
     export: exportRawSchema.optional(),
+    workflow: workflowRawSchema.optional(),
     projects: z.record(z.string(), projectRawSchema).optional(),
   })
   .strict();

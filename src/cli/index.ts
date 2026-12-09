@@ -61,6 +61,7 @@ import { runResume, type ResumeOptions } from './commands/resume.js';
 import { runPrContext, type PrContextOptions } from './commands/prContext.js';
 import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
+import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
 import {
@@ -2272,6 +2273,26 @@ Examples:
 `)
   .action((keys: string[], opts: StateOptions) => {
     try { runState(keys, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('workflow')
+  .description('The team\'s own way of testing and reviewing (its AI toolkit\'s skills, AI-test statuses, AI workspace): print it, or change it with --set')
+  .option('--org <name>', 'Organization (default: the only one)')
+  .option('--set <key=value...>', 'Set test_skill, review_skill, ai_test_status, after_ai_test_status or workspace; key= removes it')
+  .option('--json', 'Print as JSON')
+  .addHelpText('after', `
+Kept per org in the jirallm config ([orgs.<org>.workflow]). The test and review flows run this first:
+with a test_skill or review_skill, the agent loads that skill through the get_skill tool of the team's
+AI toolkit (an MCP server) and follows it; without one, jirallm's own steps apply.
+
+Examples:
+  $ jirallm workflow
+  $ jirallm workflow --set test_skill=test-with-evidence review_skill=ai-review
+  $ jirallm workflow --set "ai_test_status=Waiting for AI test" after_ai_test_status=Beoordeling workspace=../team-ai-workspace
+`)
+  .action((opts: WorkflowOptions) => {
+    try { runWorkflow(opts); } catch (err) { exitOnError(err); }
   });
 
 program
