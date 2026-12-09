@@ -1,11 +1,11 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SlackClient, SlackSearchMatch } from '../../lib/slack.js';
 import { toastXml } from './prStatus.js';
 import { jirallmTerminal } from './resume.js';
-import { bumpTagsOnReplies, handlePrompt, markTag, readTags, slackTagChanges } from './slackTags.js';
+import { bumpTagsOnReplies, handlePrompt, markTag, ownerOf, readTags, slackTagChanges } from './slackTags.js';
 
 const ME = 'U0ME';
 const NOW = Date.parse('2026-11-20T02:00:00Z');
@@ -60,6 +60,31 @@ describe('slackTagChanges', () => {
     writeFileSync(path.join(s.sessionsDir, 's1.follow'), `slack/c1-${t1.replace('.', '')}\n`);
     expect(await s.run()).toEqual([]);
     expect(s.exported).toEqual([]);
+  });
+
+  it('hands a tag naming a ticket to the one running session that works on it', async () => {
+    const t1 = at('2026-11-20T01:30:00Z');
+    const s = setup([hit(t1, `<@${ME}> ZOD-7 deploy feature3 nha`)]);
+    writeFileSync(path.join(s.sessionsDir, 's1.monitor'), String(process.pid));
+    writeFileSync(path.join(s.sessionsDir, 's1.keys'), 'ZOD-7\nZOD-8');
+    const dir = `c1-${t1.replace('.', '')}`;
+    const changes = await s.run();
+    expect(changes[0]!.line).toContain('→ handed to the session working on ZOD-7');
+    expect(readFileSync(path.join(s.sessionsDir, 's1.follow'), 'utf8')).toContain(`slack/${dir}`);
+    expect(readTags(s.outputDir).tags[0]).toMatchObject({ routedTo: { session: 's1', key: 'ZOD-7' } });
+  });
+});
+
+describe('ownerOf', () => {
+  const owners = new Map([['ZOD-1', new Set(['a'])], ['ZOD-2', new Set(['b'])], ['ZOD-3', new Set(['a', 'b'])]]);
+  it('takes the tagging message first, then the thread', () => {
+    expect(ownerOf(['@me ZOD-1 pls', 'ZOD-2 in the thread'], owners)).toEqual({ session: 'a', key: 'ZOD-1' });
+    expect(ownerOf(['@me (screenshot)', 'about ZOD-2'], owners)).toEqual({ session: 'b', key: 'ZOD-2' });
+  });
+  it('keeps it in the inbox when unsure: two sessions, or no key a running session works on', () => {
+    expect(ownerOf(['ZOD-1 and ZOD-2'], owners)).toBeUndefined();
+    expect(ownerOf(['ZOD-3'], owners)).toBeUndefined();
+    expect(ownerOf(['ZOD-99', ''], owners)).toBeUndefined();
   });
 
   it('a new tag in a handled thread brings it back unhandled; dismiss hides it', async () => {

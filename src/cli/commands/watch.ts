@@ -478,8 +478,9 @@ function toastTags(outputDir: string, tags: SlackTag[]): void {
   const workspace = path.dirname(path.resolve(outputDir));
   const vscode = extensionAvailable() && !installExtension();
   for (const t of tags.slice(-3)) {
-    toast(t.repliedAt ? `${t.from} replied in ${t.where}, in a thread you were tagged in` : `${t.from} tagged you in ${t.where}`, [t.text], t.url, [
-      ...(vscode ? [{ label: 'Handle in Claude', url: handleUri(t.dir, workspace) }] : []),
+    const title = t.repliedAt ? `${t.from} replied in ${t.where}, in a thread you were tagged in` : `${t.from} tagged you in ${t.where}`;
+    toast(t.routedTo ? `${title} → the ${t.routedTo.key} session has it` : title, [t.text], t.url, [
+      ...(vscode && !t.routedTo ? [{ label: 'Handle in Claude', url: handleUri(t.dir, workspace) }] : []),
       { label: 'Open in Slack', url: t.url },
     ]);
   }

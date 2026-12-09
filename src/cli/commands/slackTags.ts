@@ -13,8 +13,41 @@ import os from 'node:os';
 import path from 'node:path';
 import { exportSlackThread, threadFrontmatter, type SlackClient, type SlackSearchMatch } from '../../lib/slack.js';
 import { extensionAvailable, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
+import { follow } from './follows.js';
 import { isRunning, openJirallmWindow } from './resume.js';
 import { threadDirOf } from './slackMentions.js';
+
+const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+
+/** Running sessions per ticket key they work on (`<id>.keys`). */
+function runningOwners(sessionsDir: string): Map<string, Set<string>> {
+  const owners = new Map<string, Set<string>>();
+  for (const f of readdirSafe(sessionsDir)) {
+    if (!f.endsWith('.keys')) continue;
+    const id = f.slice(0, -'.keys'.length);
+    if (!isRunning(id, sessionsDir)) continue;
+    for (const k of readFileSync(path.join(sessionsDir, f), 'utf8').match(KEY) ?? []) {
+      if (!owners.has(k)) owners.set(k, new Set());
+      owners.get(k)!.add(id);
+    }
+  }
+  return owners;
+}
+
+/**
+ * The one running session a tag belongs to: the ticket keys of the tagging message first, else those
+ * of the whole thread, each kept only when a running session works on it. Exactly one session must
+ * own them all; two sessions, or no key (a screenshot only), and the tag stays in the inbox.
+ */
+export function ownerOf(texts: string[], owners: Map<string, Set<string>>): { session: string; key: string } | undefined {
+  for (const text of texts) {
+    const keys = [...new Set(text.match(KEY) ?? [])].filter((k) => owners.has(k));
+    if (!keys.length) continue;
+    const sessions = new Set(keys.flatMap((k) => [...owners.get(k)!]));
+    return sessions.size === 1 ? { session: [...sessions][0], key: keys[0] } : undefined;
+  }
+  return undefined;
+}
 
 export const TAGS_FILE = '.slack-tags.json';
 /** The first round looks back this far, so a tag from just before the watch started is not lost. */
@@ -39,6 +72,8 @@ export type SlackTag = {
   /** Replies by others in the thread since the tag (no new tag needed): `from`/`text` are then the newest. */
   replies?: number;
   repliedAt?: string;
+  /** Handed to the running session that works on this ticket (it follows the thread now). */
+  routedTo?: { session: string; key: string };
 };
 
 type TagsState = { me?: string; since?: string; tags: SlackTag[] };
@@ -135,8 +170,18 @@ export async function slackTagChanges(
       continue;
     }
     const tag: SlackTag = { dir, url: m.permalink, from, where, text, ts: m.ts };
+    // The session that already works on the ticket takes it: it follows the thread from now, so this
+    // line (and every later reply) reaches it. Anything less certain stays in the inbox.
+    const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
+    const owner = ownerOf([m.text ?? '', existsSync(threadFile) ? readFileSync(threadFile, 'utf8') : ''], runningOwners(sessionsDir));
+    if (owner) {
+      follow(owner.session, [item], sessionsDir);
+      tag.routedTo = owner;
+      tag.handledAt = new Date(now).toISOString();
+    }
     state.tags = [tag, ...state.tags.filter((t) => t.dir !== dir)];
-    changes.push({ line: `${item}: ${from} tagged you in ${where}: "${text}"`, url: m.permalink, tag });
+    const routed = owner ? ` → handed to the session working on ${owner.key}, which follows the thread now` : '';
+    changes.push({ line: `${item}: ${from} tagged you in ${where}: "${text}"${routed}`, url: m.permalink, tag });
   }
   if (!opts.dryRun) {
     writeTags(outputDir, { ...state, me, since: String(Math.max(since, ...fresh.map((m) => Number(m.ts)))) });
@@ -200,6 +245,7 @@ export function handlePrompt(tag: { url: string; from: string; where: string; te
     `${tag.from} tagged me in ${tag.where}: ${tag.url}`,
     `Their message: "${tag.text}"`,
     `The thread is exported at ${threadFile}. Read it (and its images), then tell me in short what is asked and how you would handle it.`,
+    'If it is about a ticket that another running session already works on (`jirallm resume` lists them with their tickets), hand it over instead of doing it here: `jirallm follow <thread link> --session <that id>`, then `jirallm unfollow <thread link>` here, and tell me which session has it.',
     'Ask me before anything that writes (Slack, Jira, GitHub) or touches production.',
   ].join('\n');
 }
