@@ -1,0 +1,92 @@
+/**
+ * `jirallm who <link|KEY>`: which Claude session has a Slack thread, PR, run or ticket, and where it
+ * stands. Two sessions once took a teammate's request and both stopped to ask the user, who could not
+ * tell from anything they saw whether the request was being worked on, or where. The answer names each
+ * session by the title on its terminal tab, says whether it runs, its verdict and its last words.
+ */
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { followList, itemsNamed, ticketList } from './follows.js';
+import { VERDICT_LABEL } from './sessionTriage.js';
+import { claudeSessions, type SessionOverview } from './sessions.js';
+
+const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+
+export type WhoHit = { session: SessionOverview; via: string[] };
+
+/** The sessions that follow what `target` names, or work on a ticket it names (a Slack thread: the tickets of its export too). */
+export function whoHas(outputDir: string, target: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): WhoHit[] {
+  const items = new Set(itemsNamed(target).map((i) => i.toLowerCase()));
+  const keys = new Set((target.toUpperCase().match(KEY) ?? []).filter((k) => !/^P\d/.test(k)));
+  const slackDir = [...items].find((i) => i.startsWith('slack/'))?.slice(6);
+  if (slackDir) {
+    const thread = path.join(outputDir, 'slack', slackDir, 'thread.md');
+    if (existsSync(thread)) {
+      const text = readFileSync(thread, 'utf8').split(/^# In the channel, outside the thread/m)[0] ?? '';
+      for (const k of text.match(KEY) ?? []) keys.add(k);
+    }
+  }
+  const hits: WhoHit[] = [];
+  for (const s of claudeSessions(outputDir, 7, sessionsDir, now)) {
+    const via: string[] = [];
+    if (followList(s.id, sessionsDir).some((f) => items.has(f.toLowerCase()) || (f.startsWith('below/') && items.has(`slack/${f.slice(6)}`)))) via.push('follows it');
+    const mine = ticketList(s.id, sessionsDir).filter((k) => keys.has(k.toUpperCase()));
+    if (mine.length) via.push(`works on ${mine.join(', ')}`);
+    if (via.length) hits.push({ session: s, via });
+  }
+  // Running first, then the most recent.
+  return hits.sort((a, b) => Number(b.session.running) - Number(a.session.running) || b.session.lastActivity.localeCompare(a.session.lastActivity));
+}
+
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** The session's last answer to the user (the last assistant text at the end of its transcript), '' if none. */
+export function lastWords(id: string, sessionsDir: string, maxBytes = 512 * 1024): string {
+  try {
+    const transcript = readFileSync(path.join(sessionsDir, `${id}.start`), 'utf8').split('\n')[2]?.trim();
+    if (!transcript) return '';
+    const fd = openSync(transcript, 'r');
+    let text: string;
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, maxBytes);
+      const buf = Buffer.alloc(len);
+      text = buf.subarray(0, readSync(fd, buf, 0, len, size - len)).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+    let last = '';
+    for (const line of text.split('\n')) {
+      if (!line.includes('"assistant"')) continue;
+      try {
+        const e = JSON.parse(line) as { type?: string; message?: { content?: { type?: string; text?: string }[] } };
+        if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) continue;
+        const t = e.message.content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join(' ');
+        if (t.trim()) last = t;
+      } catch {
+        // A cut first line.
+      }
+    }
+    return last.replace(/\s+/g, ' ').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function whoText(hits: WhoHit[], target: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): string {
+  if (!hits.length) return `No Claude session has ${target}: nobody works on it. Start one with \`jirallm slack:handle <folder>\` or Handle in \`jirallm ui\`.`;
+  return hits
+    .map(({ session: s, via }) => {
+      const state = s.running ? 'running' : 'closed';
+      const words = lastWords(s.id, sessionsDir) || s.reply || '';
+      const said = words ? `\n    last said: ${short(words, 400)}` : '';
+      return `- "${s.title || s.id.slice(0, 8)}" (${state}, ${VERDICT_LABEL[s.triage.verdict]}; ${via.join(', ')}) — resume id ${s.id}${said}`;
+    })
+    .join('\n');
+}
+
+export function runWho(target: string, opts: { outputDir?: string }): void {
+  const outputDir = path.resolve(opts.outputDir ?? 'jira-export');
+  console.log(whoText(whoHas(outputDir, target), target));
+}

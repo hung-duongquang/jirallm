@@ -63,6 +63,7 @@ import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
 import { runNotify, type NotifyOptions } from './commands/notify.js';
+import { runWho } from './commands/who.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
 import {
@@ -2294,6 +2295,14 @@ program
   .option('--url <url>', 'Link the toast opens (the Slack thread, the PR)')
   .action((words: string[], opts: NotifyOptions) => {
     try { runNotify(words, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('who <target>')
+  .description('Which Claude session has a Slack thread, PR, run or ticket (a link, "PR #12" or a key), by the title on its terminal tab: running or closed, its verdict and its last words')
+  .option('--output-dir <dir>', 'Export folder', './jira-export')
+  .action((target: string, opts: { outputDir?: string }) => {
+    try { runWho(target, opts); } catch (err) { exitOnError(err); }
   });
 
 program
