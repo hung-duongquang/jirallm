@@ -82,10 +82,9 @@ function noteQuestion() {
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
   const question = questionOf(input.last_assistant_message);
-  if (!question) {
-    if (existsSync(file)) rmSync(file, { force: true });
-    return;
-  }
+  // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
+  // only the user's own prompt in the session does (the prompt hook removes the file).
+  if (!question) return;
   const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
   let before = '';
   try {
