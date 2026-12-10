@@ -52,23 +52,39 @@ function run(cwd, command) {
   terminal.sendText(command);
 }
 
-/** pid → parent pid of every process (Windows: one CIM query; elsewhere `ps`). */
+/**
+ * pid → parent pid of every process (Windows: one CIM query; elsewhere `ps`). Asynchronous with a hard
+ * 10 s limit: a synchronous call blocked VS Code's extension host and links stopped after "link …" (2026-12-10).
+ */
 function parentMap() {
-  const { execFileSync } = require('child_process');
-  const map = new Map();
-  try {
-    const out =
+  const { execFile } = require('child_process');
+  return new Promise((resolve) => {
+    const map = new Map();
+    let done = false;
+    const finish = (why) => {
+      if (done) return;
+      done = true;
+      if (why) log(`process list: ${why}`);
+      resolve(map);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* gone */ }
+      finish('timed out after 10 s');
+    }, 10000);
+    const child =
       process.platform === 'win32'
-        ? execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'], { encoding: 'utf8', windowsHide: true, timeout: 15000 })
-        : execFileSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8', timeout: 15000 });
-    for (const line of out.split('\n')) {
-      const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-      if (pid > 0) map.set(pid, ppid);
+        ? execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, onDone)
+        : execFile('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, onDone);
+    try { child.stdin && child.stdin.end(); } catch { /* no stdin */ }
+    function onDone(err, out) {
+      clearTimeout(timer);
+      for (const line of String(out || '').split('\n')) {
+        const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+        if (pid > 0) map.set(pid, ppid);
+      }
+      finish(err ? `failed: ${err.message || err}` : map.size ? '' : 'empty');
     }
-  } catch (err) {
-    log(`process list failed: ${err}`);
-  }
-  return map;
+  });
 }
 
 /**
@@ -88,7 +104,9 @@ async function terminalOf(id) {
     return undefined;
   }
   if (!(claudePid > 0)) return undefined;
-  const parents = parentMap();
+  log(`find ${id}: claude pid ${claudePid}, ${vscode.window.terminals.length} terminals, reading the process tree`);
+  const parents = await parentMap();
+  log(`find ${id}: ${parents.size} processes`);
   const ancestors = new Set();
   for (let pid = claudePid, i = 0; pid > 0 && i < 30; pid = parents.get(pid) ?? 0, i++) ancestors.add(pid);
   // A terminal still reconnecting (after an extension host restart) may never give its pid: wait 2 s at most.
