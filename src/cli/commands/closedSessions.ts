@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, resumeUri } from '../../lib/vscodeExtension.js';
 import { toast } from './prStatus.js';
+import { sessionDone } from './sessionTriage.js';
 import { claudeSessions } from './sessions.js';
 import { waitingLines } from './watch.js';
 
@@ -50,7 +51,8 @@ export const stampOf = (ms: number) => new Date(ms).toLocaleString('sv-SE').slic
 export function closedSessionNews(outputDir: string, sessionsDir = defaultSessionsDir(), now = Date.now(), since = ''): ClosedNews[] {
   const out: ClosedNews[] = [];
   for (const s of claudeSessions(outputDir, 7, sessionsDir, now)) {
-    if (s.running || !s.keys.length) continue;
+    // A session whose tickets are all done and whose PRs are merged has history waiting, not news.
+    if (s.running || !s.keys.length || sessionDone(outputDir, s.keys)) continue;
     const lines = waitingLines(outputDir, s.id, s.keys, since).filter((l) => IMPORTANT.test(l));
     if (lines.length) out.push({ id: s.id, title: s.title || s.keys.slice(0, 3).join(', '), lines: [...new Set(lines)], cwd: sessionCwd(s.id, sessionsDir) });
   }

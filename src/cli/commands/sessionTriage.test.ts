@@ -18,6 +18,11 @@ describe('triage', () => {
   it('done when every ticket is finished and no PR is open', () => {
     expect(triage(base({ status: { 'ZOD-1': 'Resolved' } }))).toEqual({ verdict: 'done', why: 'ZOD-1 Resolved' });
     expect(triage(base({ status: { 'ZOD-1': 'Resolved' }, prs: [{ number: 7, state: 'OPEN' }] })).verdict).toBe('working');
+    // Unseen news of a finished ticket (CI of its merged PR, an old tag) is history, not something to act on.
+    expect(triage(base({ status: { 'ZOD-1': 'Resolved' }, waiting: 3, prs: [{ number: 7, failed: ['Unit'], state: 'MERGED' }] }))).toEqual({
+      verdict: 'done',
+      why: 'ZOD-1 Resolved; 3 old change(s) not seen',
+    });
   });
 
   it('waiting when the tickets are with a reviewer or tester and nothing was asked for hours; idle after two days', () => {
@@ -30,8 +35,9 @@ describe('triage', () => {
     expect(triage(base({ lastPrompt: NOW - 20 * H })).verdict).toBe('working');
   });
 
-  it('a session without tickets is idle after a day without prompts', () => {
+  it('a session without tickets is idle after a night without prompts', () => {
     expect(triage(base({ keys: ['slack/c1-1'], status: {}, lastPrompt: NOW - 30 * H }))).toEqual({ verdict: 'idle', why: 'no ticket, last prompt 30 h ago' });
+    expect(triage(base({ keys: ['slack/c1-1'], status: {}, lastPrompt: NOW - 18 * H })).verdict).toBe('idle');
     expect(triage(base({ keys: [], status: {}, lastPrompt: NOW - 2 * H })).verdict).toBe('working');
   });
 });

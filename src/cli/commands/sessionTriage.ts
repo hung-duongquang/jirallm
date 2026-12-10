@@ -33,8 +33,8 @@ const HOUR = 3600_000;
 const WAITING_AFTER_MS = 3 * HOUR;
 /** No prompt for this long, nothing to do: idle. */
 const IDLE_AFTER_MS = 2 * 24 * HOUR;
-/** A session without tickets with no prompt for this long: idle. */
-const IDLE_NO_TICKET_MS = 24 * HOUR;
+/** A session without tickets with no prompt for this long (overnight): idle, so a resume next morning leaves it closed. */
+const IDLE_NO_TICKET_MS = 12 * HOUR;
 
 export type PrSignal = { number: number; key?: string; reviewing?: boolean; failed?: string[]; awaiting?: number; reviews?: Record<string, string>; state?: string };
 
@@ -51,12 +51,29 @@ export type TriageInput = {
   now: number;
 };
 
+/** The session has tickets, all of them done (resolved, released, …), and none of their PRs is open. */
+function allDone(tickets: string[], status: Record<string, string>, openPrs: PrSignal[]): boolean {
+  return tickets.length > 0 && tickets.every((k) => DONE.test(status[k] ?? '')) && openPrs.length === 0;
+}
+
+/** For the closed-sessions news: every ticket of the session done and no PR of them open, as the export and `watch` last saw. */
+export function sessionDone(outputDir: string, keys: string[]): boolean {
+  const tickets = keys.filter((k) => TICKET.test(k));
+  const status = Object.fromEntries(tickets.map((k) => [k, exportedStatus(outputDir, k)]));
+  return allDone(tickets, status, sessionPrs(outputDir, keys).filter((p) => !p.state || p.state === 'OPEN'));
+}
+
 const ago = (ms: number) => (ms >= 48 * HOUR ? `${Math.round(ms / (24 * HOUR))} days` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
 
 /** The verdict for one session, most pressing first: something to act on, then done, idle, waiting, working. */
 export function triage(t: TriageInput): Triage {
   const tickets = t.keys.filter((k) => TICKET.test(k));
   const open = t.prs.filter((p) => !p.state || p.state === 'OPEN');
+  const states = tickets.map((k) => `${k} ${t.status[k] || '?'}`).join(', ');
+  // Every ticket done and no PR open: news still unseen there (CI of a merged PR, an old tag) is history.
+  if (allDone(tickets, t.status, open)) {
+    return { verdict: 'done', why: `${states}${t.waiting ? `; ${t.waiting} old change(s) not seen` : ''}` };
+  }
   const act: string[] = [];
   if (t.waiting) act.push(`${t.waiting} change(s) not seen yet`);
   for (const p of open) {
@@ -67,8 +84,6 @@ export function triage(t: TriageInput): Triage {
   }
   if (act.length) return { verdict: 'act', why: act.join('; ') };
   const idleFor = t.lastPrompt ? t.now - t.lastPrompt : Infinity;
-  const states = tickets.map((k) => `${k} ${t.status[k] || '?'}`).join(', ');
-  if (tickets.length && tickets.every((k) => DONE.test(t.status[k] ?? '')) && !open.length) return { verdict: 'done', why: states };
   if (!tickets.length) {
     return idleFor >= IDLE_NO_TICKET_MS
       ? { verdict: 'idle', why: `no ticket, last prompt ${ago(idleFor)} ago` }

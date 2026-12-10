@@ -97,16 +97,36 @@ function writeTags(outputDir: string, state: TagsState): void {
 }
 
 /** Items (slack/<dir>, PROJ-1, …) the running Claude sessions follow. */
-function followedByRunning(sessionsDir: string): Set<string> {
-  const items = new Set<string>();
+/** Followed items ("slack/<dir>", …) → the running sessions that follow them. */
+function followedByRunning(sessionsDir: string): Map<string, string[]> {
+  const items = new Map<string, string[]>();
   if (!existsSync(sessionsDir)) return items;
   for (const f of readdirSafe(sessionsDir)) {
     if (!f.endsWith('.follow')) continue;
     const id = f.slice(0, -'.follow'.length);
     if (!isRunning(id, sessionsDir)) continue;
-    for (const line of readFileSync(path.join(sessionsDir, f), 'utf8').split(/\r?\n/)) if (line.trim()) items.add(line.trim().toLowerCase());
+    for (const line of readFileSync(path.join(sessionsDir, f), 'utf8').split(/\r?\n/)) {
+      const item = line.trim().toLowerCase();
+      if (item) items.set(item, [...(items.get(item) ?? []), id]);
+    }
   }
   return items;
+}
+
+/** Which follower has a tag, for the inbox line "→ KEY session": the key's owner among them, else the first one and its first ticket. */
+function followerOf(followers: string[], texts: string[], sessionsDir: string): { session: string; key: string } {
+  const all = runningOwners(sessionsDir);
+  const mine = new Map([...all].map(([k, ids]) => [k, new Set([...ids].filter((id) => followers.includes(id)))] as const).filter(([, ids]) => ids.size > 0));
+  const owner = ownerOf(texts, mine);
+  if (owner) return owner;
+  const session = followers[0]!;
+  let key = '';
+  try {
+    key = readFileSync(path.join(sessionsDir, `${session}.keys`), 'utf8').match(KEY)?.[0] ?? '';
+  } catch {
+    // A session on no ticket yet.
+  }
+  return { session, key: key || 'running' };
 }
 
 function readdirSafe(dir: string): string[] {
@@ -123,7 +143,8 @@ const oneLine = (text: string) => {
   return line.length > 100 ? `${line.slice(0, 99)}…` : line;
 };
 
-export type TagChange = { line: string; url?: string; error?: boolean; tag?: SlackTag };
+/** quiet: shown (inbox, toast) but not logged, because the thread watch logged the message for its sessions already. */
+export type TagChange = { line: string; url?: string; error?: boolean; tag?: SlackTag; quiet?: boolean };
 
 /**
  * One round: messages since the last round that tag the user, not written by them. A thread a
@@ -159,10 +180,21 @@ export async function slackTagChanges(
   const changes: TagChange[] = [];
   for (const [dir, m] of [...threads].reverse()) {
     const item = `slack/${dir}`;
-    if (followed.has(item)) continue;
     const where = m.channel?.is_im ? 'a DM' : m.channel?.is_mpim ? 'a group DM' : m.channel?.name ? `#${m.channel.name}` : 'Slack';
     const from = m.username ?? 'someone';
     const text = oneLine(m.text ?? '');
+    const followers = followed.get(item);
+    if (followers?.length) {
+      // The thread watch hands the message to the sessions that follow the thread already; the inbox and
+      // a toast still show the tag (like a Slack mention), marked as theirs. Not logged a second time.
+      if (opts.dryRun) continue;
+      const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
+      const routedTo = followerOf(followers, [m.text ?? '', existsSync(threadFile) ? readFileSync(threadFile, 'utf8') : ''], sessionsDir);
+      const tag: SlackTag = { dir, url: m.permalink, from, where, text, ts: m.ts, routedTo, handledAt: new Date(now).toISOString() };
+      state.tags = [tag, ...state.tags.filter((t) => t.dir !== dir)];
+      changes.push({ line: `${item}: ${from} tagged you in ${where}: "${text}" → the session following it has it`, url: m.permalink, tag, quiet: true });
+      continue;
+    }
     if (opts.dryRun) {
       changes.push({ line: `${item}: would export (${from} tagged you in ${where})`, url: m.permalink });
       continue;

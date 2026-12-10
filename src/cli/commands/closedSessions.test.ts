@@ -67,4 +67,17 @@ describe('closed sessions with news', () => {
     utimesSync(path.join(w.outputDir, MARKER), old, old);
     expect(sessionsNewsText(w.outputDir, 'other', w.sessionsDir)).toBe(''); // the watch stopped running with it
   });
+
+  it('leaves out a closed session whose tickets are all done and whose PRs are merged', () => {
+    const w = workspace();
+    w.log(Date.now() - 3600_000, ['PR #12 (ZOD-1): CI failed: classify (PR — Review triage)']);
+    writeFileSync(path.join(w.outputDir, MARKER), new Date().toISOString());
+    mkdirSync(path.join(w.outputDir, 'zod-1'), { recursive: true });
+    writeFileSync(path.join(w.outputDir, 'zod-1', 'task.md'), '---\nstatus: "Resolved"\n---\n');
+    writeFileSync(path.join(w.outputDir, '.prs.json'), JSON.stringify({ prs: { 12: { key: 'ZOD-1', state: 'MERGED' } } }));
+    expect(sessionsNewsText(w.outputDir, 'other', w.sessionsDir)).toBe('');
+    // Still open somewhere: news again.
+    writeFileSync(path.join(w.outputDir, '.prs.json'), JSON.stringify({ prs: { 12: { key: 'ZOD-1', state: 'OPEN' } } }));
+    expect(sessionsNewsText(w.outputDir, 'other', w.sessionsDir)).toContain('closed1');
+  });
 });

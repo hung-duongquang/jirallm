@@ -137,7 +137,12 @@ if (!versionOut) {
   );
 } else if (existsSync(outputDir)) {
   restoreSessionKeys();
-  const changes = unseenChanges(session, false, undefined, 'start');
+  // A resumed CLI session (`jirallm resume`, Resume in the UI) sits idle until a prompt: news put into its
+  // start context waits unread. Its monitor pushes the news of its own tickets within seconds instead,
+  // which makes it act at once; other tickets' names still come with the next prompt.
+  const entry = process.env.CLAUDE_CODE_ENTRYPOINT;
+  const monitorPushes = input.source === 'resume' && (!entry || entry === 'cli') && sessionKeys().length > 0;
+  const changes = monitorPushes ? '' : unseenChanges(session, false, undefined, 'start');
   const parts = [];
   if (changes) parts.push(changes);
   if (session) {

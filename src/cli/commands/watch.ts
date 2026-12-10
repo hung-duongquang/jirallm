@@ -1289,7 +1289,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       if (opts.tags) {
         try {
           const tags = await slackTagChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun });
-          changes.push(...tags);
+          changes.push(...tags.filter((t) => !t.quiet));
           if (!opts.dryRun) surfaceTags(outputDir, tags.flatMap((t) => (t.tag ? [t.tag] : [])), opts.autoHandle);
         } catch (err) {
           changes.push({ line: `slack tags: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`, error: true });

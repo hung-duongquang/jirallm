@@ -53,13 +53,21 @@ describe('slackTagChanges', () => {
     expect(s.calls).toEqual(['auth.test']);
   });
 
-  it('leaves a thread a running session follows to that session', async () => {
+  it('leaves a thread a running session follows to that session, but still shows the tag as theirs (not logged again)', async () => {
     const t1 = at('2026-11-20T01:30:00Z');
-    const s = setup([hit(t1, `<@${ME}> any news?`)]);
-    writeFileSync(path.join(s.sessionsDir, 's1.monitor'), String(process.pid));
+    const s = setup([hit(t1, `<@${ME}> any news on ZOD-7?`)]);
+    for (const id of ['s1', 's2']) writeFileSync(path.join(s.sessionsDir, `${id}.monitor`), String(process.pid));
     writeFileSync(path.join(s.sessionsDir, 's1.follow'), `slack/c1-${t1.replace('.', '')}\n`);
-    expect(await s.run()).toEqual([]);
+    writeFileSync(path.join(s.sessionsDir, 's2.follow'), `slack/c1-${t1.replace('.', '')}\n`);
+    writeFileSync(path.join(s.sessionsDir, 's1.keys'), 'ZOD-1\n');
+    writeFileSync(path.join(s.sessionsDir, 's2.keys'), 'ZOD-7\n');
+    const changes = await s.run();
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.quiet).toBe(true);
     expect(s.exported).toEqual([]);
+    const [tag] = readTags(s.outputDir).tags;
+    expect(tag?.routedTo).toEqual({ session: 's2', key: 'ZOD-7' });
+    expect(tag?.handledAt).toBeTruthy();
   });
 
   it('hands a tag naming a ticket to the one running session that works on it', async () => {
