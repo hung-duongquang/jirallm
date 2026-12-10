@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import os from 'node:os';
 import path from 'node:path';
 import { exportSlackThread, threadFrontmatter, type SlackClient, type SlackSearchMatch } from '../../lib/slack.js';
-import { extensionAvailable, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
+import { extensionAvailable, focusUri, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { follow } from './follows.js';
 import { isRunning, openJirallmWindow } from './resume.js';
 import { threadDirOf } from './slackMentions.js';
@@ -74,6 +74,8 @@ export type SlackTag = {
   repliedAt?: string;
   /** Handed to the running session that works on this ticket (it follows the thread now). */
   routedTo?: { session: string; key: string };
+  /** When the triage opened a session on it: the thread is that session's from then on, never opened again. */
+  openedAt?: string;
   /** What the automatic triage (`watch --auto-handle`) made of it. */
   triage?: string;
   /** When `watch` started the triage, so one tag is triaged once. */
@@ -210,7 +212,13 @@ export async function slackTagChanges(
     // line (and every later reply) reaches it. Anything less certain stays in the inbox.
     const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
     const owner = ownerOf([m.text ?? '', existsSync(threadFile) ? readFileSync(threadFile, 'utf8') : ''], runningOwners(sessionsDir));
-    if (owner) {
+    // A thread a session was opened on stays that session's (a new tag in it opens no second one).
+    const openedAt = state.tags.find((t) => t.dir === dir)?.openedAt;
+    if (openedAt) {
+      tag.openedAt = openedAt;
+      tag.handledAt = new Date(now).toISOString();
+    }
+    if (owner && !openedAt) {
       follow(owner.session, [item], sessionsDir);
       tag.routedTo = owner;
       tag.handledAt = new Date(now).toISOString();
@@ -245,7 +253,9 @@ export function bumpTagsOnReplies(
     if (!m || line.includes(' (all by me)')) continue;
     const [, dir, n] = m;
     const tag = state.tags.find((t) => t.dir === dir);
-    if (!tag || followed.has(`slack/${dir}`)) continue;
+    // A session was opened on it: its replies are that session's (it follows the thread once it starts;
+    // before that, a reply here opened a second and a third session on the same thread, 2026-12-10).
+    if (!tag || followed.has(`slack/${dir}`) || tag.openedAt) continue;
     // The newest quoted reply: `… — new: Trang: "…" · Linh: "…"`.
     const quotes = line.split(' — new:')[1]?.split(' · ') ?? [];
     const last = /^\s*([^:]+): "(.*)"\s*$/.exec(quotes.at(-1) ?? '');
@@ -267,7 +277,7 @@ export function bumpTagsOnReplies(
 /** Tags in the inbox nobody took yet (not handed over, handled, dismissed or being triaged), from the last 2 hours. */
 export function pendingTriage(tags: SlackTag[], now = Date.now()): SlackTag[] {
   return tags.filter((t) => {
-    if (t.routedTo || t.handledAt || t.dismissed || t.triagingAt) return false;
+    if (t.routedTo || t.handledAt || t.dismissed || t.triagingAt || t.openedAt) return false;
     const at = t.repliedAt ? Date.parse(t.repliedAt) : Number(t.ts) * 1000;
     return now - at < FIRST_LOOK_BACK_MS;
   });
@@ -317,6 +327,14 @@ export async function runSlackHandle(dir: string, opts: { outputDir?: string } =
   if (!existsSync(threadFile)) throw new Error(`No exported thread at ${threadFile}.`);
   const fm = threadFrontmatter(readFileSync(threadFile, 'utf8'));
   const tag = readTags(outputDir).tags.find((t) => t.dir === dir) ?? { url: fm.url ?? '', from: 'Someone', where: 'Slack', text: fm.title ?? '' };
+  // A session already runs on this thread: bring it up instead of starting a second one.
+  const running = followedByRunning(path.join(os.tmpdir(), 'jirallm-sessions')).get(`slack/${dir}`);
+  if (running?.length) {
+    markTag(outputDir, dir, 'handled');
+    console.log(`A Claude session already works on this thread (${running[0]}): bringing it to the front instead of starting another.`);
+    openUri(focusUri(running[0]!, path.dirname(outputDir)));
+    return;
+  }
   markTag(outputDir, dir, 'handled');
   const prompt = handlePrompt(tag, path.relative(path.dirname(outputDir), threadFile).replace(/\\/g, '/'));
   // Ctrl+C belongs to Claude (cancel, twice to quit); this process only waits for it.
@@ -346,7 +364,9 @@ export function openHandleTerminal(dir: string, outputDir: string): { where: 'vs
   if (extensionAvailable()) {
     note = installExtension() || undefined;
     if (!note) {
-      openUri(handleUri(dir, workspace));
+      // A session already on the thread is brought up, not doubled.
+      const running = followedByRunning(path.join(os.tmpdir(), 'jirallm-sessions')).get(`slack/${dir}`);
+      openUri(running?.length ? focusUri(running[0]!, workspace) : handleUri(dir, workspace));
       return { where: 'vscode' };
     }
   }

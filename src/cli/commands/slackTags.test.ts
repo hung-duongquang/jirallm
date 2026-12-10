@@ -171,6 +171,13 @@ describe('bumpTagsOnReplies', () => {
     expect(top.dismissed).toBeUndefined();
   });
 
+  it('leaves the replies of a thread a session was opened on to that session (no second triage)', () => {
+    const { dir, sessions } = setup();
+    writeFileSync(path.join(dir, '.slack-tags.json'), JSON.stringify({ tags: [{ dir: 'c1-1000000000000003', url: 'u', from: 'Linh', where: 'a DM', text: 't', ts: '1', openedAt: 'x', handledAt: 'x' }] }));
+    expect(bumpTagsOnReplies(dir, ['slack/c1-1000000000000003: 1 new reply in "x" — new: Linh: "more"'], { sessionsDir: sessions })).toEqual([]);
+    expect(readTags(dir).tags[0]!.handledAt).toBe('x');
+  });
+
   it('changes nothing without a matching reply line', () => {
     const { dir, sessions } = setup();
     expect(bumpTagsOnReplies(dir, ['ZOD-1: Comments changed'], { sessionsDir: sessions })).toEqual([]);

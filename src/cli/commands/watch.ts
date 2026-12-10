@@ -484,7 +484,8 @@ function surfaceTags(outputDir: string, tags: SlackTag[], autoHandle?: boolean):
   toastTags(outputDir, tags.filter((t) => t.routedTo));
   // Also recent tags nobody handled yet: one that came in while auto-handle was off (or just before it
   // was turned on, 2026-12-09) would otherwise wait for a click.
-  const fresh = tags.filter((x) => !x.routedTo);
+  // Not a thread a session was opened on: that one is the session's, triaged once.
+  const fresh = tags.filter((x) => !x.routedTo && !x.openedAt);
   const pending = pendingTriage(readTags(outputDir).tags).filter((p) => !fresh.some((f) => f.dir === p.dir));
   for (const t of [...fresh, ...pending]) {
     updateTag(outputDir, t.dir, { triagingAt: new Date().toISOString() });

@@ -58,9 +58,12 @@ describe('applyVerdict', () => {
   it('a ticket nobody runs, or a request: a session opens on it and a toast says so', () => {
     const s = setup();
     expect(applyVerdict(s.outputDir, DIR, { kind: 'ticket', key: 'ZOD-9', summary: 'deploy' }, s)).toBe('opened');
-    expect(applyVerdict(s.outputDir, DIR, { kind: 'request', summary: 'look at PRD' }, s)).toBe('opened');
-    expect(s.open).toHaveBeenCalledTimes(2);
+    expect(s.open).toHaveBeenCalledTimes(1);
     expect(s.show.mock.calls[0]![0]).toBe('Trang tagged you → Claude opened a session on it');
+    expect(readTags(s.outputDir).tags[0]!.openedAt).toBeTruthy();
+    // A second triage of the same thread (a new reply came in first) opens no second session.
+    expect(applyVerdict(s.outputDir, DIR, { kind: 'request', summary: 'look at PRD' }, s)).toBe('opened');
+    expect(s.open).toHaveBeenCalledTimes(1);
   });
 });
 

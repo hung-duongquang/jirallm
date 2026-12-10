@@ -96,8 +96,13 @@ export function applyVerdict(
     show(`${who} tagged you → the ${owner.key} session has it`, [verdict.summary], tag?.url, tag?.url ? [{ label: 'Open in Slack', url: tag.url }] : []);
     return 'routed';
   }
+  // One session per thread: a triage that runs again (a new reply, a new tag) never opens a second one.
+  if (tag?.openedAt) {
+    updateTag(outputDir, dir, { triage: verdict.summary, handledAt: now });
+    return 'opened';
+  }
   (deps.open ?? openHandleTerminal)(dir, outputDir);
-  updateTag(outputDir, dir, { triage: verdict.summary, handledAt: now });
+  updateTag(outputDir, dir, { triage: verdict.summary, handledAt: now, openedAt: now });
   show(`${who} tagged you → Claude opened a session on it`, [`${verdict.key ? `${verdict.key}: ` : ''}${verdict.summary}`], tag?.url, tag?.url ? [{ label: 'Open in Slack', url: tag.url }] : []);
   return 'opened';
 }
