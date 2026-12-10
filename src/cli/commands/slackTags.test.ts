@@ -168,7 +168,7 @@ describe('bumpTagsOnReplies', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'jirallm-tags-'));
     const sessions = mkdtempSync(path.join(tmpdir(), 'jirallm-sess-'));
     const tag = (d: string, extra = {}) => ({ dir: d, url: `https://s/${d}`, from: 'Trang', where: 'a group DM', text: 'tag', ts: '1', ...extra });
-    writeFileSync(path.join(dir, '.slack-tags.json'), JSON.stringify({ tags: [tag('c1-1000000000000001'), tag('c1-1000000000000002', { handledAt: 'x', dismissed: true })] }));
+    writeFileSync(path.join(dir, '.slack-tags.json'), JSON.stringify({ tags: [tag('c1-1000000000000001'), tag('c1-1000000000000002', { handledAt: 'x' }), tag('c1-1000000000000004', { handledAt: 'x', dismissed: true })] }));
     return { dir, sessions };
   };
 
@@ -184,6 +184,12 @@ describe('bumpTagsOnReplies', () => {
     expect(top).toMatchObject({ dir: 'c1-1000000000000002', from: 'Phuong', text: 'and then this?', replies: 2, repliedAt: '2026-12-09T07:00:00.000Z' });
     expect(top.handledAt).toBeUndefined();
     expect(top.dismissed).toBeUndefined();
+  });
+
+  it('keeps a dismissed thread dismissed whatever is said in it', () => {
+    const { dir, sessions } = setup();
+    expect(bumpTagsOnReplies(dir, ['slack/c1-1000000000000004: 201 new replies in "x" — new: Phuong: "trà sữa?"'], { sessionsDir: sessions })).toEqual([]);
+    expect(readTags(dir).tags.find((t) => t.dir === 'c1-1000000000000004')).toMatchObject({ dismissed: true });
   });
 
   it('leaves the replies of a thread a session was opened on to that session (no second triage)', () => {

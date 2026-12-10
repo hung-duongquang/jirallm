@@ -257,6 +257,9 @@ export function bumpTagsOnReplies(
     // A session was opened on it: its replies are that session's (it follows the thread once it starts;
     // before that, a reply here opened a second and a third session on the same thread, 2026-12-10).
     if (!tag || followed.has(`slack/${dir}`) || tag.openedAt) continue;
+    // Dismissed: the user is done with it; replies (a chatty group DM) do not bring it back, only a new
+    // tag of the user does (runSlackTags writes a fresh entry). It came back all day, 2026-12-10.
+    if (tag.dismissed) continue;
     // The newest quoted reply: `… — new: Trang: "…" · Linh: "…"`.
     const quotes = line.split(' — new:')[1]?.split(' · ') ?? [];
     const last = /^\s*([^:]+): "(.*)"\s*$/.exec(quotes.at(-1) ?? '');
