@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
 import { KEEP, sessionTriage, VERDICT_LABEL, type Triage, type Verdict } from './sessionTriage.js';
-import { firstPrompt } from './sessions.js';
+import { firstPrompt, shownTitle } from './sessions.js';
 import { sessionKeys } from './statusLine.js';
 import { pendingCounts } from './watch.js';
 
@@ -77,7 +77,7 @@ export function openSessions(sessionsDir = defaultSessionsDir(), maxDays = MAX_A
       continue;
     }
     if (now - wrote > maxDays * 24 * 3600 * 1000) continue;
-    const title = read(path.join(sessionsDir, `${id}.title`)) || firstPrompt(transcript) || id.slice(0, 8);
+    const title = shownTitle(transcript) || read(path.join(sessionsDir, `${id}.title`)) || firstPrompt(transcript) || id.slice(0, 8);
     const alive = Number(read(path.join(sessionsDir, `${id}.alive`))) || 0;
     out.push({ id, cwd, title, lastActivity: wrote, ...(alive && { aliveAt: alive }) });
   }

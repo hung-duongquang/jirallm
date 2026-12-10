@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isMarkedOpen, isRunning, lastOpenIds } from './resume.js';
@@ -97,6 +97,42 @@ export function firstPrompt(transcript: string, maxBytes = 256 * 1024): string {
   return '';
 }
 
+/**
+ * The title Claude Code shows for the session (VS Code terminal tab, /resume list): its custom title
+ * (/rename, or the one the jirallm hook gave a Slack session), else its AI title; '' when it has none
+ * yet. Claude Code appends these entries again as the transcript grows, so the end of the file has them.
+ */
+export function shownTitle(transcript: string, maxBytes = 512 * 1024): string {
+  let text: string;
+  try {
+    const fd = openSync(transcript, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, maxBytes);
+      const buf = Buffer.alloc(len);
+      text = buf.subarray(0, readSync(fd, buf, 0, len, size - len)).toString('utf-8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+  let custom = '';
+  let ai = '';
+  for (const line of text.split('\n')) {
+    if (!line.includes('-title"')) continue;
+    try {
+      const e = JSON.parse(line) as { type?: string; customTitle?: string; aiTitle?: string };
+      if (e.type === 'custom-title' && e.customTitle) custom = e.customTitle;
+      else if (e.type === 'ai-title' && e.aiTitle) ai = e.aiTitle;
+    } catch {
+      // A cut first line.
+    }
+  }
+  const one = (custom || ai).replace(/\s+/g, ' ').trim();
+  return one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE - 1)}…` : one;
+}
+
 /** Marks a session deleted from the sessions view; its SessionStart hook removes it on a resume. */
 const hiddenFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.hidden`);
 
@@ -161,7 +197,8 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     const waiting = pendingCounts(outputDir, id, keys).waiting;
     out.push({
       id,
-      title: read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
+      // The name the user sees on the terminal tab first, so a session is named alike everywhere.
+      title: (transcript ? shownTitle(transcript) : '') || read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
       keys,
       monitor,
       live,

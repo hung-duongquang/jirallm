@@ -4,7 +4,7 @@
 // indirectly (the PRs and tickets a Slack thread it reads links to) is not taken from a running session
 // that already follows it. Without this, two sessions worked on the same failed test: the user had moved
 // the ticket to a new session, and the old one followed it again through a thread that linked its run.
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -55,6 +55,42 @@ export function ownedElsewhere(sessionsDir, self, items) {
   return new Set(items.filter((i) => owned.has(norm(i))));
 }
 
+/**
+ * The title Claude Code shows for a session (its VS Code terminal tab): the last custom title, else the
+ * last AI title, at the end of its transcript (path on line 3 of `<id>.start`); '' when none yet.
+ */
+export function shownTitle(sessionsDir, id) {
+  try {
+    const transcript = read(path.join(sessionsDir, `${id}.start`))[2];
+    if (!transcript) return '';
+    const fd = openSync(transcript, 'r');
+    let text;
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, 512 * 1024);
+      const buf = Buffer.alloc(len);
+      text = buf.subarray(0, readSync(fd, buf, 0, len, size - len)).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+    let custom = '';
+    let ai = '';
+    for (const line of text.split('\n')) {
+      if (!line.includes('-title"')) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e.type === 'custom-title' && e.customTitle) custom = e.customTitle;
+        else if (e.type === 'ai-title' && e.aiTitle) ai = e.aiTitle;
+      } catch {
+        // A cut first line.
+      }
+    }
+    return (custom || ai).replace(/\s+/g, ' ').trim().slice(0, 80);
+  } catch {
+    return '';
+  }
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d = new Date()) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -76,7 +112,7 @@ export function takeOver(sessionsDir, outputDir, self, { items = [], keys = [] }
   // "slack/<dir>" takes the "and below" that came with it too.
   for (const i of items) if (/^slack\//i.test(i)) wanted.add(norm(`below/${i.slice(6)}`));
   if (!wanted.size) return [];
-  const myTitle = read(path.join(sessionsDir, `${self}.title`))[0] ?? self.slice(0, 8);
+  const myTitle = shownTitle(sessionsDir, self) || (read(path.join(sessionsDir, `${self}.title`))[0] ?? 'another session');
   const lines = [];
   const from = [];
   for (const id of otherRunningSessions(sessionsDir, self)) {
@@ -93,7 +129,9 @@ export function takeOver(sessionsDir, outputDir, self, { items = [], keys = [] }
     if (!taken.length) continue;
     from.push(id);
     const what = [...new Set(taken.map(label))].join(', ');
-    lines.push(`- session/${id}: ${what} handed to session "${myTitle}" (${self.slice(0, 8)}), where the user named it; this session no longer follows it — leave that work to the other session`);
+    lines.push(
+      `- session/${id}: ${what} handed to the session "${myTitle}" (its terminal tab), where the user named it; this session no longer follows it — leave that work to the other session (call it by that title, not by an id)`
+    );
   }
   if (lines.length) {
     try {

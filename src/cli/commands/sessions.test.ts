@@ -2,8 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { claudeSessions, markShared, removeSession, type SessionOverview } from './sessions.js';
+import { claudeSessions, markShared, removeSession, shownTitle, type SessionOverview } from './sessions.js';
 import { changesReport, tagDelivery } from './watch.js';
+
+describe('shownTitle', () => {
+  it('is the custom title, else the AI title, as the terminal tab shows it (the last of each)', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'title-')), 't.jsonl');
+    const ai = (t: string) => JSON.stringify({ type: 'ai-title', aiTitle: t });
+    writeFileSync(file, [JSON.stringify({ type: 'user', message: { content: 'hi' } }), ai('Old'), ai('ZOD-4455 jirallm implementation'), ''].join('\n'));
+    expect(shownTitle(file)).toBe('ZOD-4455 jirallm implementation');
+    writeFileSync(file, [ai('ZOD-4455 work'), JSON.stringify({ type: 'custom-title', customTitle: '2 PR viplive · group DM' }), ai('Later AI')].join('\n'));
+    expect(shownTitle(file)).toBe('2 PR viplive · group DM');
+    expect(shownTitle(path.join(tmpdir(), 'missing-transcript.jsonl'))).toBe('');
+  });
+});
 
 describe('claudeSessions', () => {
   it('lists recent sessions with what they were handed and whether Claude read it', () => {

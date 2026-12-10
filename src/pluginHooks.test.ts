@@ -102,7 +102,7 @@ describe('prompt hook', () => {
     expect(readFileSync(path.join(sessions, 's1.keys'), 'utf8')).toBe('ZOD-1');
     expect(readFileSync(path.join(sessions, 's1.follow'), 'utf8')).toBe('pr/o/r/12');
     const log = readFileSync(path.join(project, 'jira-export', 'CHANGES.md'), 'utf8');
-    expect(log).toMatch(/- session\/s2: (ZOD-1, r#12|r#12, ZOD-1) handed to session|- session\/s2: r#12 handed to session/);
+    expect(log).toMatch(/- session\/s2: (ZOD-1, r#12|r#12, ZOD-1) handed to the session|- session\/s2: r#12 handed to the session/);
 
     // A thread that links s2's PR and ticket: s1 follows the thread, not them.
     const dir = path.join(project, 'jira-export', 'slack', 'c1-1700000000000001');

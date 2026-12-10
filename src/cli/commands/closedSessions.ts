@@ -115,7 +115,7 @@ export function sessionsNewsText(outputDir: string, exclude?: string, sessionsDi
   const news = closedSessionNews(outputDir, sessionsDir, now, stampOf(now - SUMMARY_DAYS * 24 * 3600 * 1000)).filter((n) => n.id !== exclude);
   if (!news.length) return '';
   return [
-    `Closed Claude sessions with news while the user was away (tell the user in one or two lines; they can open one with \`jirallm resume <id>\` or Resume in \`jirallm ui\`):`,
+    `Closed Claude sessions with news while the user was away (tell the user in one or two lines, naming each session by its title in quotes, as its terminal tab shows it, never by its id; they can open one with Resume in \`jirallm ui\`, or you with \`jirallm resume <id>\`):`,
     ...news.slice(0, 5).map((n) => `- ${short(n.title, 70)} (${n.id}): ${n.lines.slice(0, 3).map((l) => short(tidy(l), 110)).join('; ')}${n.lines.length > 3 ? `; +${n.lines.length - 3} more` : ''}`),
   ].join('\n');
 }
