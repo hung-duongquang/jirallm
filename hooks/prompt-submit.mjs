@@ -143,10 +143,11 @@ const SLACK_FILE = /https:\/\/[\w-]+\.slack\.com\/files\/[A-Z0-9]+\/F[A-Z0-9]+[^
  * question about who has it ("<link> has update but I don't know which claude session working on it"):
  * that took the thread from the session working on it, the one the user was looking for. Also talk about
  * reaching a session ("still cannot focus on vscode. I found ZOD-4455 manually", a "#2c22" tag): that
- * moved ZOD-4455 away from the session the user had just found (2026-12-10).
+ * moved ZOD-4455 away from the session the user had just found (2026-12-10). Also talk about a session
+ * asking ("ZOD-4455 just asked me but I don't see it in the ui"): same day, same takeover.
  */
 const ELSEWHERE =
-  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|\b(?:asked|asks|asking)\s+me\b|\b(?:in|on)\s+the\s+(?:jirallm\s+)?ui\b|\bstatus\s*line\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
 /** A Confluence page link: …/wiki/spaces/<S>/pages/<id>/… or …/wiki/pages/viewpage.action?pageId=<id>. */
 const CONFLUENCE_PAGE = /https:\/\/[\w.-]+\/wiki\/(?:spaces\/[^/\s]+\/pages\/(\d+)|pages\/viewpage\.action\?(?:[^\s#]*&)?pageId=(\d+))[^\s<>)"'\]]*/gi;

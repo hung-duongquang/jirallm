@@ -150,6 +150,9 @@ describe('prompt hook', () => {
     promptHook(env, 'still cannot focused on vscode. I found ZOD-1 manually');
     expect(readFileSync(path.join(sessions, 's2.keys'), 'utf8')).toBe('ZOD-1');
     expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
+    promptHook(env, "ZOD-1 just asked me but I don't see it in the ui");
+    expect(readFileSync(path.join(sessions, 's2.keys'), 'utf8')).toBe('ZOD-1');
+    expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
   });
 
   it('follows nothing a prompt about another session (named by id) links', () => {
