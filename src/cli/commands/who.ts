@@ -101,8 +101,9 @@ export function runWho(target: string, opts: { outputDir?: string }): void {
  */
 export function sessionsNamed(outputDir: string, query: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): SessionOverview[] {
   const all = claudeSessions(outputDir, 7, sessionsDir);
-  const q = query.trim().toLowerCase();
-  let found = /^[0-9a-f-]{6,}$/.test(q) ? all.filter((s) => s.id.startsWith(q)) : [];
+  const q = query.trim().toLowerCase().replace(/^#/, '');
+  // "#2c22" / "2c22": the tag at the end of every session title (its id's first characters).
+  let found = /^[0-9a-f-]{4,}$/.test(q) ? all.filter((s) => s.id.startsWith(q)) : [];
   if (!found.length) found = all.filter((s) => s.title.toLowerCase().includes(q));
   if (!found.length) found = whoHas(outputDir, query, sessionsDir).map((h) => h.session);
   const running = found.filter((s) => s.running);

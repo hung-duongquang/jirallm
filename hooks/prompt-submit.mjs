@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import os from 'node:os';
 import path from 'node:path';
 import { changesMessage, isGreeting, jirallm, jirallmDetached, outputDir, refreshResumeTasks, unseenChanges } from './changes.mjs';
-import { ownedElsewhere, takeOver } from './ownership.mjs';
+import { ownedElsewhere, shownTitle, takeOver } from './ownership.mjs';
 
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SLACK_URL = /https:\/\/[\w-]+\.slack\.com\/(?:archives|files)\/[^\s<>)"'\]]+/;
@@ -141,10 +141,12 @@ const SLACK_FILE = /https:\/\/[\w-]+\.slack\.com\/files\/[A-Z0-9]+\/F[A-Z0-9]+[^
  * or is about one it names by id ("I had to notify `469bd1fc-…` <thread link>"): following them here
  * took that thread from the session that worked on it, which then stopped hearing its replies. Also a
  * question about who has it ("<link> has update but I don't know which claude session working on it"):
- * that took the thread from the session working on it, the one the user was looking for.
+ * that took the thread from the session working on it, the one the user was looking for. Also talk about
+ * reaching a session ("still cannot focus on vscode. I found ZOD-4455 manually", a "#2c22" tag): that
+ * moved ZOD-4455 away from the session the user had just found (2026-12-10).
  */
 const ELSEWHERE =
-  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
 /** A Confluence page link: …/wiki/spaces/<S>/pages/<id>/… or …/wiki/pages/viewpage.action?pageId=<id>. */
 const CONFLUENCE_PAGE = /https:\/\/[\w.-]+\/wiki\/(?:spaces\/[^/\s]+\/pages\/(\d+)|pages\/viewpage\.action\?(?:[^\s#]*&)?pageId=(\d+))[^\s<>)"'\]]*/gi;
@@ -400,6 +402,24 @@ const message = [
 ]
   .filter(Boolean)
   .join(' · ');
+// The session's short tag ("#2c22", the first 4 characters of its id) at the end of its title, so the
+// user can tell terminals apart and jump to one (`jirallm focus 2c22`, VS Code's terminal switcher).
+// Not on the first prompt: Claude Code's own AI title comes after the first answer and is the better name.
+try {
+  const id = input.session_id ?? '';
+  if (/^[\w-]{2,}$/.test(id)) {
+    const tag = `#${id.slice(0, 4)}`;
+    // Only once Claude Code has a title (a Slack session's, or its AI title after the first answer).
+    const shown = title || shownTitle(sessionsDir, id);
+    if (shown && !shown.endsWith(tag)) {
+      const base = shown.replace(/\s+·\s+#[0-9a-f]{4}$/i, '');
+      title = `${base.length > 70 ? `${base.slice(0, 69)}…` : base} · ${tag}`;
+    }
+  }
+} catch {
+  // A title is a bonus too.
+}
+
 if (title || context) {
   process.stdout.write(
     JSON.stringify({

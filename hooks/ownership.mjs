@@ -85,7 +85,7 @@ export function shownTitle(sessionsDir, id) {
         // A cut first line.
       }
     }
-    return (custom || ai).replace(/\s+/g, ' ').trim().slice(0, 80);
+    return (custom || ai).replace(/\s+/g, ' ').trim();
   } catch {
     return '';
   }

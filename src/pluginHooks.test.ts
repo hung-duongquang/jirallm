@@ -130,6 +130,28 @@ describe('prompt hook', () => {
     expect(readFileSync(path.join(sessions, 's2.follow'), 'utf8')).toBe('slack/c1-1700000000000001');
   });
 
+  it('ends the session title with its #tag once Claude Code has a title, and only once', () => {
+    const { sessions, env, project } = workspace();
+    const transcript = path.join(project, 's1.jsonl');
+    writeFileSync(path.join(sessions, 's1.start'), `${project}\nstartup\n${transcript}\n`);
+    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: 'hi' } }) + '\n');
+    const titleOf = (out: string) => (out.trim() ? (JSON.parse(out) as { hookSpecificOutput?: { sessionTitle?: string } }).hookSpecificOutput?.sessionTitle : undefined);
+    expect(titleOf(promptHook(env, 'first question').stdout)).toBeUndefined(); // no AI title yet
+    writeFileSync(transcript, JSON.stringify({ type: 'ai-title', aiTitle: 'ZOD-1 work' }) + '\n', { flag: 'a' });
+    expect(titleOf(promptHook(env, 'second').stdout)).toBe('ZOD-1 work · #s1');
+    writeFileSync(transcript, JSON.stringify({ type: 'custom-title', customTitle: 'ZOD-1 work · #s1' }) + '\n', { flag: 'a' });
+    expect(titleOf(promptHook(env, 'third').stdout)).toBeUndefined();
+  });
+
+  it('takes no ticket over when the user talks about reaching the session that has it', () => {
+    const { sessions, env } = workspace();
+    writeFileSync(path.join(sessions, 's2.monitor'), String(process.pid));
+    writeFileSync(path.join(sessions, 's2.keys'), 'ZOD-1');
+    promptHook(env, 'still cannot focused on vscode. I found ZOD-1 manually');
+    expect(readFileSync(path.join(sessions, 's2.keys'), 'utf8')).toBe('ZOD-1');
+    expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
+  });
+
   it('follows nothing a prompt about another session (named by id) links', () => {
     const { sessions, env } = workspace();
     promptHook(env, 'I had to notify `469bd1fc-15d0-4c86-bca1-5ced0eb1d3b1` https://ws.slack.com/archives/C1/p1700000000000001 about ZOD-1');
