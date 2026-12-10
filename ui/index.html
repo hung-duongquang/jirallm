@@ -210,9 +210,14 @@
     .library ul { max-height: 320px; }
     .preview { min-height: 60vh; }
   }
+  #asksBar { position: sticky; top: 0; z-index: 20; padding: 8px 16px; background: #fff4d6; color: #3d2e00; border-bottom: 2px solid #d29922; }
+  #asksBar .asks-row { margin-top: 4px; }
+  #asksBar a { font-weight: 600; color: #7a4d00; }
+  #asksBar .meta { color: #6b5a2e; }
 </style>
 </head>
 <body>
+<div id="asksBar" hidden></div>
 <header>
   <h1>jirallm</h1>
   <span class="conn" id="conn">Connecting…</span>
@@ -1410,6 +1415,11 @@ async function refreshSessions() {
     slackTags = await api('/api/slack-tags?dir=' + encodeURIComponent(outDir())).catch(() => []);
     const unread = list.reduce((n, s) => n + s.deliveries.filter((d) => !d.read).length, 0) + slackTags.filter((t) => !t.handledAt).length;
     $('sessionsBadge').textContent = unread ? String(unread) : '';
+    // Claude sessions blocked on a question to the user: a bar at the very top, on every view.
+    const asking = list.filter((s) => s.asks && s.running);
+    $('asksBar').hidden = !asking.length;
+    $('asksBar').innerHTML = asking.length ? `<strong>❓ ${asking.length === 1 ? 'A Claude session is' : asking.length + ' Claude sessions are'} waiting for you</strong>` + asking.map((s) =>
+      `<div class="asks-row"><a href="vscode://jirallm.jirallm-sessions/focus?id=${encodeURIComponent(s.id)}" title="Bring this session's VS Code terminal to the front (or Ctrl+P, term ${esc(s.id.slice(0, 4))})">#${esc(s.id.slice(0, 4))}</a> <b>${esc((s.title || '').replace(/\s+·\s+#[0-9a-f]{2,4}$/i, ''))}</b> <span class="meta">${clock(s.asks.at)}</span> — ${esc(s.asks.text)}</div>`).join('') : '';
     // Re-render only on a change, so expanded deliveries stay open between refreshes.
     const json = JSON.stringify([list, slackTags]);
     if (sessionsOpen && (json !== lastSessionsJson || !$('previewBody').querySelector('.sessions'))) renderSessions(list);
@@ -1421,7 +1431,7 @@ async function refreshSessions() {
 $('openSessions').onclick = () => { current = null; currentItem = null; sessionsOpen = true; renderLibrary(); refreshSessions(); };
 document.addEventListener('click', (e) => { if (sessionsOpen && e.target.closest?.('#library')) sessionsOpen = false; }, true);
 // Every 3 s while the view is open (a receipt lands seconds after Claude reads a delivery), else every
-// 15 s for the badge; and at once when the tab comes back, since hidden tabs skip the ticks.
+// 15 s for the badge and the "waiting for you" bar; and at once when the tab comes back, since hidden tabs skip the ticks.
 let sessionsTick = 0;
 setInterval(() => { if (!document.hidden && (sessionsOpen || ++sessionsTick % 5 === 0)) refreshSessions(); }, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSessions(); });
