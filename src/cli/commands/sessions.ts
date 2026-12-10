@@ -31,6 +31,8 @@ export type SessionOverview = {
   waiting: number;
   reply?: string;
   readAt?: string;
+  /** The question its last answer ended on, until the user writes in it (`<id>.asks`, from the Stop hook). */
+  asks?: { at: string; text: string };
   deliveries: SessionDelivery[];
   /** Whether it is worth having open, and why (sessionTriage). */
   triage: Triage;
@@ -133,6 +135,16 @@ export function shownTitle(transcript: string, maxBytes = 512 * 1024): string {
   return one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE - 1)}…` : one;
 }
 
+/** The question a session waits on the user for (`<id>.asks`, written by the Stop hook), if any. */
+export function asksOf(id: string, sessionsDir: string): { at: string; text: string } | undefined {
+  try {
+    const a = JSON.parse(readFileSync(path.join(sessionsDir, `${id}.asks`), 'utf8')) as { at?: string; text?: string };
+    return a.at && a.text ? { at: a.at, text: a.text } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Marks a session deleted from the sessions view; its SessionStart hook removes it on a resume. */
 const hiddenFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.hidden`);
 
@@ -212,6 +224,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       triage: sessionTriage(outputDir, id, keys, waiting, sessionsDir, now),
       ...(ack?.reply && { reply: ack.reply }),
       ...(ack && { readAt: ack.at }),
+      ...(asksOf(id, sessionsDir) && { asks: asksOf(id, sessionsDir) }),
       deliveries: log
         .slice(-30)
         .reverse()

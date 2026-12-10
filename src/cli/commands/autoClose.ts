@@ -1,0 +1,59 @@
+/**
+ * `watch --auto-close`: ends the Claude sessions not worth having open, so the user's terminals are
+ * the ones that need them. Too many open sessions hid the one asking the user something (2026-12-10).
+ * Closed: running sessions that are done or idle (quiet for DONE_AFTER) or only waiting on others
+ * (quiet for WAITING_AFTER: a teammate may still answer in the thread). Never one in progress, one that
+ * needs the user, or one asking a question. Closing loses nothing: its tickets, follows and deliveries
+ * stay, news for it brings it back (a toast with Resume, a line at the next prompt).
+ * The VS Code extension types /exit in the session's terminal, unless it is the one in front of the user.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { closeUri, extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
+import { claudeSessions, type SessionOverview } from './sessions.js';
+
+const MIN = 60_000;
+export const DONE_AFTER_MS = 30 * MIN;
+export const WAITING_AFTER_MS = 120 * MIN;
+/** One /exit attempt per session per this long (it may have been the terminal in front, or busy). */
+const RETRY_MS = 15 * MIN;
+const STATE = '.watch.auto-close.json';
+
+/** The sessions to close now, with why. */
+export function sessionsToClose(sessions: SessionOverview[], now: number, opts: { doneAfterMs?: number; waitingAfterMs?: number } = {}): { session: SessionOverview; why: string }[] {
+  const out: { session: SessionOverview; why: string }[] = [];
+  for (const s of sessions) {
+    if (!s.running || s.asks) continue;
+    const quiet = now - Date.parse(s.lastActivity);
+    const v = s.triage.verdict;
+    const after = v === 'done' || v === 'idle' ? (opts.doneAfterMs ?? DONE_AFTER_MS) : v === 'waiting' ? (opts.waitingAfterMs ?? WAITING_AFTER_MS) : Infinity;
+    if (quiet >= after) out.push({ session: s, why: `${v}, quiet ${Math.round(quiet / MIN)} min` });
+  }
+  return out;
+}
+
+/** One watch round: asks VS Code to end the sessions to close; returns log lines. */
+export function autoCloseSessions(outputDir: string, opts: { sessionsDir?: string; now?: number; open?: (uri: string) => void } = {}): string[] {
+  const now = opts.now ?? Date.now();
+  const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+  const stateFile = path.join(outputDir, STATE);
+  let tried: Record<string, number> = {};
+  try {
+    tried = existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, number>) : {};
+  } catch {
+    tried = {};
+  }
+  const due = sessionsToClose(claudeSessions(outputDir, 7, sessionsDir, now), now).filter((c) => !(now - (tried[c.session.id] ?? 0) < RETRY_MS));
+  if (!due.length) return [];
+  if (!opts.open && (!extensionAvailable() || installExtension())) return [];
+  const lines: string[] = [];
+  for (const { session: s, why } of due) {
+    (opts.open ?? openUri)(closeUri(s.id));
+    tried[s.id] = now;
+    lines.push(`closing "${s.title || s.id.slice(0, 8)}" (#${s.id.slice(0, 4)}; ${why})`);
+  }
+  for (const [id, at] of Object.entries(tried)) if (now - at > 24 * 60 * MIN) delete tried[id];
+  writeFileSync(stateFile, JSON.stringify(tried));
+  return lines;
+}

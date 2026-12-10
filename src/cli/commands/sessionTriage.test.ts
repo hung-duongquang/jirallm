@@ -15,6 +15,10 @@ describe('triage', () => {
     expect(triage(base({ prs: [{ number: 8, reviewing: true, failed: ['Unit'] }, { number: 9, failed: ['Unit'], state: 'MERGED' }] })).verdict).toBe('working');
   });
 
+  it('needs you while it waits on a question to the user, whatever its tickets', () => {
+    expect(triage(base({ status: { 'ZOD-1': 'Resolved' }, asks: 'Shall I push?' }))).toEqual({ verdict: 'act', why: 'asks: Shall I push?' });
+  });
+
   it('done when every ticket is finished and no PR is open', () => {
     expect(triage(base({ status: { 'ZOD-1': 'Resolved' } }))).toEqual({ verdict: 'done', why: 'ZOD-1 Resolved' });
     expect(triage(base({ status: { 'ZOD-1': 'Resolved' }, prs: [{ number: 7, state: 'OPEN' }] })).verdict).toBe('working');

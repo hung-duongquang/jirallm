@@ -140,6 +140,30 @@ exports.handleUri = async (api, uri) => {
           run(cwd, `jirallm resume ${id}`);
           return;
         }
+        // /close?id=<session>: `watch --auto-close` ends a session that is done, idle or only waiting on
+        // others by typing /exit in its terminal (nothing is lost: news brings it back). Never the terminal
+        // the user has in front of them.
+        if (uri.path === '/close') {
+          const id = q.get('id') ?? '';
+          if (!SESSION_ID.test(id)) return;
+          let terminal;
+          try {
+            terminal = await terminalOf(id);
+          } catch (err) {
+            log(`close ${id}: failed: ${err && err.stack ? err.stack : err}`);
+          }
+          if (!terminal) {
+            log(`close ${id}: no terminal in this window`);
+            return;
+          }
+          if (vscode.window.activeTerminal === terminal && vscode.window.state.focused) {
+            log(`close ${id}: skipped, it is the terminal in front of the user`);
+            return;
+          }
+          log(`close ${id}: /exit in "${terminal.name}"`);
+          terminal.sendText('/exit', true);
+          return;
+        }
         if (uri.path === '/handle' && q.has('ticket')) {
           const key = q.get('ticket') ?? '';
           if (!TICKET_KEY.test(key)) {

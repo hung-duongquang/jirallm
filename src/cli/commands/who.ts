@@ -95,6 +95,20 @@ export function runWho(target: string, opts: { outputDir?: string }): void {
   if (hits.some((h) => h.session.running)) console.log('\nTo answer one: `jirallm focus <its title or resume id>` brings its terminal to the front in VS Code.');
 }
 
+/** `jirallm asks`: every running session waiting on a question to the user, oldest question first, with its tag to jump there. */
+export function asksText(sessions: SessionOverview[]): string {
+  const waiting = sessions.filter((s) => s.running && s.asks).sort((a, b) => a.asks!.at.localeCompare(b.asks!.at));
+  if (!waiting.length) return 'No session is waiting for you.';
+  return [
+    `${waiting.length} session${waiting.length === 1 ? ' asks' : 's ask'} you (answer in its terminal: \`jirallm focus <tag>\`):`,
+    ...waiting.map((s) => `- #${s.id.slice(0, 4)} "${s.title.replace(/\s+·\s+#[0-9a-f]{2,4}$/i, '')}" (${s.asks!.at.slice(11, 16)} UTC): ${s.asks!.text}`),
+  ].join('\n');
+}
+
+export function runAsks(opts: { outputDir?: string }): void {
+  console.log(asksText(claudeSessions(path.resolve(opts.outputDir ?? 'jira-export'))));
+}
+
 /**
  * The sessions `query` names: a session id (or its first characters), words of its tab title, or a
  * link / key it has (as `who`). Running sessions only, unless none runs.

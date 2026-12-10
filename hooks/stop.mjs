@@ -4,10 +4,11 @@
 // keeping with `jirallm note`. Stateless: it reads only the current turn (from the last user prompt)
 // out of the transcript, and stays quiet while Claude is already continuing for a stop hook.
 // It also writes the read receipt for jirallm change deliveries (receipt.mjs), with Claude's reply line.
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { outputDir } from './changes.mjs';
+import { jirallmDetached, outputDir } from './changes.mjs';
+import { shownTitle } from './ownership.mjs';
 import { ackDeliveries } from './receipt.mjs';
 
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -56,6 +57,47 @@ const isUserPrompt = (e) =>
   (typeof e.message?.content === 'string' ||
     (Array.isArray(e.message?.content) && e.message.content.some((c) => c.type === 'text') && !e.message.content.some((c) => c.type === 'tool_result')));
 
+/** The question a reply ends on ("Shall I …?", "… waiting for your go"), '' when it asks nothing. */
+export function questionOf(reply) {
+  const text = String(reply ?? '').trim();
+  if (!text) return '';
+  const tail = text.split(/\n\s*\n/).slice(-2).join(' ').replace(/\s+/g, ' ');
+  const asked = tail.match(/[^.!?\n]*\?/g);
+  if (asked?.length) return asked.at(-1).trim();
+  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);
+  return waits ? waits[0].trim() : '';
+}
+
+const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
+const SESSION_ID = /^[\w-]{1,100}$/;
+
+/**
+ * A session that ends its turn on a question to the user: its `<id>.asks` (for `jirallm asks`, `jirallm ui`,
+ * `jirallm resume`), and, when the turn was not one the user started (a change delivery, a teammate's
+ * message woke it), a toast "#2c22 <title> asks: …" whose "Go to session" brings its terminal up. With many
+ * sessions open, the user could not tell which one was waiting for them (2026-12-10). The prompt hook
+ * removes `.asks` when the user writes in the session.
+ */
+function noteQuestion(entries, from) {
+  const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
+  if (!id) return;
+  const file = path.join(sessionsDir, `${id}.asks`);
+  const question = questionOf(input.last_assistant_message);
+  if (!question) {
+    if (existsSync(file)) rmSync(file, { force: true });
+    return;
+  }
+  const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
+  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short }));
+  const opener = entries[from]?.message?.content;
+  const byUser = !(typeof opener === 'string' && /^\s*<(?:task-notification|cross-session-message|agent-message)\b/.test(opener));
+  if (byUser) return; // The user is looking at this terminal: they see the question.
+  const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
+  const tag = `#${id.slice(0, 4)}`;
+  const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);
+  jirallmDetached(['notify', clean(`${tag} ${title.slice(0, 50)}: asks ${short}`), '--session', id]);
+}
+
 try {
   if (!existsSync(outputDir) || typeof input.transcript_path !== 'string' || !existsSync(input.transcript_path)) process.exit(0);
   ackDeliveries(input.session_id, input.transcript_path, input.last_assistant_message);
@@ -63,6 +105,11 @@ try {
   const entries = tailEntries(input.transcript_path);
   let from = entries.length - 1;
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
+  try {
+    noteQuestion(entries, from);
+  } catch {
+    // A notice is a bonus.
+  }
   const commands = entries
     .slice(from + 1)
     .filter((e) => e.type === 'assistant' && Array.isArray(e.message?.content))

@@ -49,6 +49,8 @@ export type TriageInput = {
   /** Its last prompt (ms), 0 when unknown. */
   lastPrompt: number;
   now: number;
+  /** The question its last answer ended on, while the user has not written in it since. */
+  asks?: string;
 };
 
 /** The session has tickets, all of them done (resolved, released, …), and none of their PRs is open. */
@@ -70,6 +72,8 @@ export function triage(t: TriageInput): Triage {
   const tickets = t.keys.filter((k) => TICKET.test(k));
   const open = t.prs.filter((p) => !p.state || p.state === 'OPEN');
   const states = tickets.map((k) => `${k} ${t.status[k] || '?'}`).join(', ');
+  // It asked the user something and waits: that comes first, whatever its tickets.
+  if (t.asks) return { verdict: 'act', why: `asks: ${t.asks}` };
   // Every ticket done and no PR open: news still unseen there (CI of a merged PR, an old tag) is history.
   if (allDone(tickets, t.status, open)) {
     return { verdict: 'done', why: `${states}${t.waiting ? `; ${t.waiting} old change(s) not seen` : ''}` };
@@ -138,6 +142,11 @@ export function lastPromptOf(id: string, sessionsDir = path.join(os.tmpdir(), 'j
   }
 }
 
+/** The session's pending question (`<id>.asks`, from the Stop hook). */
+function asksText(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): string | undefined {
+  return readJson<{ text?: string }>(path.join(sessionsDir, `${id}.asks`))?.text || undefined;
+}
+
 export function sessionTriage(outputDir: string, id: string, keys: string[], waiting: number, sessionsDir?: string, now = Date.now()): Triage {
   const tickets = keys.filter((k) => TICKET.test(k));
   return triage({
@@ -147,5 +156,6 @@ export function sessionTriage(outputDir: string, id: string, keys: string[], wai
     waiting,
     lastPrompt: lastPromptOf(id, sessionsDir),
     now,
+    asks: asksText(id, sessionsDir),
   });
 }

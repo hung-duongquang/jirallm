@@ -159,6 +159,11 @@ export function focusUri(id: string, cwd: string): string {
   return `vscode://${EXTENSION_ID}/focus?${q.toString()}`;
 }
 
+/** Link that ends a session by typing /exit in its VS Code terminal (`watch --auto-close`); never the terminal in front of the user. */
+export function closeUri(id: string): string {
+  return `vscode://${EXTENSION_ID}/close?${new URLSearchParams({ id }).toString()}`;
+}
+
 /** Link that starts a new Claude session in VS Code for a Slack thread that tags the user (`jirallm slack:handle <dir>`). */
 export function handleUri(dir: string, cwd: string): string {
   const q = new URLSearchParams({ tag: dir, cwd });

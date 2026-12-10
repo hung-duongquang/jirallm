@@ -363,6 +363,13 @@ try {
   // Following is a bonus too.
 }
 
+// The user wrote in this session: a question it was waiting on (stop.mjs `.asks`) is answered.
+try {
+  if (userPrompt && /^[\w-]{1,100}$/.test(input.session_id ?? '')) unlinkSync(path.join(sessionsDir, `${input.session_id}.asks`));
+} catch {
+  // None pending.
+}
+
 let away = '';
 try {
   if (userPrompt && !greeting) away = awayNote(input.session_id, input.transcript_path);

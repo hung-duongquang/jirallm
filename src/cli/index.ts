@@ -63,7 +63,7 @@ import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
 import { runNotify, type NotifyOptions } from './commands/notify.js';
-import { runFocus, runWho } from './commands/who.js';
+import { runAsks, runFocus, runWho } from './commands/who.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
 import {
@@ -2137,6 +2137,7 @@ program
   .option('--slack-every <minutes>', 'Check exported Slack threads for new replies at most every N minutes (default 5; threads quiet for 14 days are skipped). Threads a running Claude Code session follows are checked on every run')
   .option('--tags', 'Also search Slack for new messages that tag you (off by default): exported, listed in `jirallm ui`, and a toast with "Handle in Claude"')
   .option('--auto-handle', 'With --tags: a tag no running session takes by its ticket key is read by a headless Claude (read-only) and handled: chat stays in the inbox quietly, a ticket goes to its session, a request opens a Claude session on it')
+  .option('--auto-close', 'End running Claude sessions that are done or idle (30 min quiet) or only waiting on others (2 h quiet) by typing /exit in their VS Code terminal; never one in progress, one asking you something, or the terminal in front of you. News brings a closed session back (off by default)')
   .option('--closed-sessions', 'Toast when a Claude session that is not running gets a review, failed CI, a merge or a new comment ("Resume session" reopens it), and name such sessions in the first prompt after a time away (off by default)')
   .option('--for-me', 'Toast what is addressed to you (off by default): a ticket assigned to you ("Start in Claude" opens a session on it), a mention in a Jira comment, on Confluence or on GitHub (mentions are also logged as changes). Checked with each Jira round')
   .option('--notify', 'Show a Windows toast when there are changes (click opens the PR, ticket or Slack thread)')
@@ -2304,6 +2305,14 @@ program
   .option('--output-dir <dir>', 'Export folder', './jira-export')
   .action((target: string, opts: { outputDir?: string }) => {
     try { runWho(target, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('asks')
+  .description('Every running Claude session waiting on a question to you, with its #tag (`jirallm focus <tag>` jumps to it)')
+  .option('--output-dir <dir>', 'Export folder', './jira-export')
+  .action((opts: { outputDir?: string }) => {
+    try { runAsks(opts); } catch (err) { exitOnError(err); }
   });
 
 program
