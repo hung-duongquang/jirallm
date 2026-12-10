@@ -61,7 +61,14 @@ const isUserPrompt = (e) =>
 export function questionOf(reply) {
   const text = String(reply ?? '').trim();
   if (!text) return '';
-  const tail = text.split(/\n\s*\n/).slice(-2).join(' ').replace(/\s+/g, ' ');
+  // Quoted text and code are not asking anything: a tip to ask "which session has this?" read as a
+  // question to the user (2026-12-10).
+  const tail = text
+    .split(/\n\s*\n/)
+    .slice(-2)
+    .join(' ')
+    .replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”|\*"[^"\n]*"\*/g, ' ')
+    .replace(/\s+/g, ' ');
   const asked = tail.match(/[^.!?\n]*\?/g);
   if (asked?.length) return asked.at(-1).trim();
   const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);

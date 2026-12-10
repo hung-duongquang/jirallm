@@ -28,5 +28,6 @@ describe('stop hook: a session waiting on the user', () => {
 
   it('records nothing for an answer that asks nothing', () => {
     expect(run('Pushed and replied to Trang.', 'push it')).toBeUndefined();
+    expect(run('Fixed.\n\nNext time, ask *"which session has this?"* with a link, or run `jirallm who x?`.', 'fix it')).toBeUndefined();
   });
 });
