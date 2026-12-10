@@ -148,6 +148,18 @@ describe('SlackClient.thread', () => {
     expect(messages.map((m) => m.text)).toEqual(['parent', 'reply']);
   });
 
+  it('puts the pages of a long thread oldest first, whatever order Slack sends them in', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init: { body: string }) => {
+      const second = new URLSearchParams(init.body).get('cursor') === 'p2';
+      const messages: SlackMessage[] = second
+        ? [{ ts: '2.0', thread_ts: '1.0', text: 'b' }, { ts: '3.0', thread_ts: '1.0', text: 'c' }]
+        : [{ ts: '1.0', thread_ts: '1.0', text: 'parent' }, { ts: '4.0', thread_ts: '1.0', text: 'newest' }];
+      return new Response(JSON.stringify({ ok: true, messages, response_metadata: { next_cursor: second ? '' : 'p2' } }));
+    }) as unknown as typeof fetch;
+    const messages = await new SlackClient({ token: 'xoxp-1' }, fetchImpl).thread({ workspace: 'x', channel: 'C1', ts: '1.0' });
+    expect(messages.map((m) => m.text)).toEqual(['parent', 'b', 'c', 'newest']);
+  });
+
   it('reports a missing scope', async () => {
     const fetchImpl = (async () =>
       new Response(JSON.stringify({ ok: false, error: 'missing_scope', needed: 'channels:history' }))) as unknown as typeof fetch;

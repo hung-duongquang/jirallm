@@ -273,7 +273,11 @@ export class SlackClient {
       out.push(...(page.messages ?? []));
       cursor = page.response_metadata?.next_cursor || undefined;
     } while (cursor);
-    return out;
+    // Pages of a long thread do not come oldest first (a 294-message group DM thread: page 1 ended at the
+    // newest reply, page 2 at an older one), so the export took an old reply as its last and reported the
+    // same 201 replies as new every minute (2026-12-10). Oldest first, each message once.
+    const seen = new Set<string>();
+    return out.filter((m) => !seen.has(m.ts) && seen.add(m.ts)).sort((a, b) => Number(a.ts) - Number(b.ts));
   }
 
   /**
