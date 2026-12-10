@@ -30,7 +30,7 @@ describe('zip / buildVsix', () => {
 
   it('packs the extension with a manifest naming its id and version', () => {
     const files = unzip(buildVsix());
-    expect(Object.keys(files).sort()).toEqual(['[Content_Types].xml', 'extension.vsixmanifest', 'extension/extension.js', 'extension/package.json']);
+    expect(Object.keys(files).sort()).toEqual(['[Content_Types].xml', 'extension.vsixmanifest', 'extension/extension.js', 'extension/handler.js', 'extension/package.json', 'extension/source.json']);
     const pkg = JSON.parse(files['extension/package.json']!) as { version: string };
     expect(files['extension.vsixmanifest']).toContain(`Id="jirallm-sessions" Version="${pkg.version}" Publisher="jirallm"`);
   });

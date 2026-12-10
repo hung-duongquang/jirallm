@@ -142,7 +142,7 @@ describe('handling a tag', () => {
 
 describe('the VS Code extension', () => {
   it('runs slack:handle only for an export folder name', async () => {
-    const src = (await import('node:fs')).readFileSync(path.join(__dirname, '..', '..', '..', 'vscode', 'extension.js'), 'utf8');
+    const src = (await import('node:fs')).readFileSync(path.join(__dirname, '..', '..', '..', 'vscode', 'handler.js'), 'utf8');
     expect(src).toContain("const SLACK_DIR = /^[a-z0-9]{1,20}-\\d{16}$/;");
     expect(src).toContain('run(cwd, `jirallm slack:handle ${tag}`)');
   });

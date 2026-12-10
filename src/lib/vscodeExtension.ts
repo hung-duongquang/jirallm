@@ -13,7 +13,7 @@ import zlib from 'node:zlib';
 
 export const EXTENSION_ID = 'jirallm.jirallm-sessions';
 const sourceDir = () => fileURLToPath(new URL('../../vscode/', import.meta.url));
-const FILES = ['package.json', 'extension.js'];
+const FILES = ['package.json', 'extension.js', 'handler.js'];
 
 export function extensionVersion(dir = sourceDir()): string {
   return (JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { version: string }).version;
@@ -103,6 +103,8 @@ export function buildVsix(dir = sourceDir()): Buffer {
     ['[Content_Types].xml', Buffer.from(types)],
     ['extension.vsixmanifest', Buffer.from(manifest)],
     ...FILES.map((f): [string, Buffer] => [`extension/${f}`, readFileSync(path.join(dir, f))]),
+    // Where this jirallm keeps vscode/: the extension loads handler.js from there for every link.
+    ['extension/source.json', Buffer.from(JSON.stringify({ dir: path.resolve(dir) }))],
   ]);
 }
 
