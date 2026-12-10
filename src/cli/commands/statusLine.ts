@@ -66,7 +66,7 @@ function lastDelivery(outputDir: string, session: string): string {
  * Claude turn has read it, changes to the session's tickets still waiting, and other tickets' changes.
  * Empty when the workspace has no export directory.
  */
-export function statusLine(outputDir: string, session: string | undefined, now = Date.now(), keys = sessionKeys(session)): string {
+export function statusLine(outputDir: string, session: string | undefined, now = Date.now(), keys = sessionKeys(session), asking: string[] = []): string {
   if (!existsSync(outputDir)) return '';
   const marker = path.join(outputDir, WATCH_AT_MARKER);
   const [iso, ...rest] = existsSync(marker) ? readFileSync(marker, 'utf-8').trim().split(' ') : [];
@@ -83,7 +83,6 @@ export function statusLine(outputDir: string, session: string | undefined, now =
   }
   const parts = [watch];
   // Other sessions blocked on a question to the user come first: Claude waits there (Ctrl+P "term <tag>").
-  const asking = askingSessions(session);
   if (asking.length) parts.unshift(`❓ ${asking.length} ask${asking.length === 1 ? 's' : ''} you: ${asking.map((id) => `#${id.slice(0, 4)}`).join(' ')}`);
   try {
     const id = session && SESSION_ID.test(session) ? session : undefined;
@@ -109,6 +108,6 @@ export function runStatusLine(opts: StatusLineOptions): void {
   }
   const project = input.workspace?.project_dir ?? input.cwd ?? process.cwd();
   const outputDir = opts.outputDir ?? path.join(project, 'jira-export');
-  const line = statusLine(outputDir, input.session_id);
+  const line = statusLine(outputDir, input.session_id, Date.now(), sessionKeys(input.session_id), askingSessions(input.session_id));
   if (line) console.log(line);
 }

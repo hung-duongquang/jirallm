@@ -6,6 +6,12 @@ import { statusLine } from './statusLine.js';
 import { changesReport, deliveryLogReport, tagDelivery } from './watch.js';
 
 describe('statusLine', () => {
+  it('starts with the other sessions waiting on a question to the user', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'jl-sl-asks-'));
+    const line = statusLine(dir, 'me', Date.now(), [], ['2c226e2b-x', '39f5a2f3-y']);
+    expect(line.startsWith('❓ 2 ask you: #2c22 #39f5 · jirallm')).toBe(true);
+  });
+
   const now = Date.parse('2026-11-09T04:40:00Z');
 
   it('shows the last watch run and the changes this session has not been given', () => {
