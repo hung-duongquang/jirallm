@@ -107,9 +107,17 @@ exports.activate = (context) => {
           }
           const terminal = await terminalOf(id);
           if (terminal) {
+            log(`focus ${id}: terminal "${terminal.name}" (shell ${await terminal.processId}), window focused: ${vscode.window.state.focused}`);
+            // Show it in the panel, then move the keyboard focus there; a terminal opened as an editor tab is shown by show() alone.
             terminal.show(false);
+            await vscode.commands.executeCommand('workbench.action.terminal.focus').then(undefined, () => {});
+            terminal.show(false);
+            if (!vscode.window.state.focused) {
+              vscode.window.showInformationMessage(`jirallm: "${terminal.name}" is the active terminal now (VS Code may only flash in the taskbar: Windows keeps another app in front).`);
+            }
             return;
           }
+          log(`focus ${id}: none of ${vscode.window.terminals.length} terminals runs it`);
           log(`focus ${id}: no terminal in this window, resuming`);
           run(cwd, `jirallm resume ${id}`);
           return;
