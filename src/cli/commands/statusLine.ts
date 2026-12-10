@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isRunning } from './resume.js';
 import { OTHER_ITEM, pendingCounts, readAck, readDeliveries, WATCH_AT_MARKER } from './watch.js';
 
 export type StatusLineOptions = { outputDir?: string };
@@ -24,6 +25,27 @@ export function sessionKeys(session: string | undefined, dir = path.join(os.tmpd
     }
   };
   return [...read(`${session}.keys`), ...read(`${session}.follow`)];
+}
+
+/** Running sessions other than `self` with a question to the user pending (`<id>.asks`), oldest question first. */
+export function askingSessions(self: string | undefined, dir = path.join(os.tmpdir(), 'jirallm-sessions')): string[] {
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith('.asks'));
+  } catch {
+    return [];
+  }
+  const out: { id: string; at: string }[] = [];
+  for (const f of files) {
+    const id = f.slice(0, -'.asks'.length);
+    if (id === self || !SESSION_ID.test(id) || !isRunning(id, dir)) continue;
+    try {
+      out.push({ id, at: (JSON.parse(readFileSync(path.join(dir, f), 'utf-8')) as { at?: string }).at ?? '' });
+    } catch {
+      // A half-written file: next time.
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at)).map((a) => a.id);
 }
 
 /** "📥 #3 11:30 PR #12 → ✓ read 11:31" for the last delivery to the session, or ''. */
@@ -60,6 +82,9 @@ export function statusLine(outputDir: string, session: string | undefined, now =
         : `jirallm ✓ ${hhmm(at)}${errors}`;
   }
   const parts = [watch];
+  // Other sessions blocked on a question to the user come first: Claude waits there (Ctrl+P "term <tag>").
+  const asking = askingSessions(session);
+  if (asking.length) parts.unshift(`❓ ${asking.length} ask${asking.length === 1 ? 's' : ''} you: ${asking.map((id) => `#${id.slice(0, 4)}`).join(' ')}`);
   try {
     const id = session && SESSION_ID.test(session) ? session : undefined;
     const delivered = id ? lastDelivery(outputDir, id) : '';

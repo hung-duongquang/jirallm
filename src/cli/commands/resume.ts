@@ -394,7 +394,7 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
       return console.log(`Resuming ${due.length} session(s): ${due.map((s) => s.title.slice(0, 40)).join('; ')}`);
     }
     const order: Verdict[] = ['act', 'working', 'waiting', 'done', 'idle'];
-    const judged = list.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) })).sort((a, b) => order.indexOf(a.t.verdict) - order.indexOf(b.t.verdict));
+    const judged = list.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) })).sort((a, b) => Number(b.t.why.startsWith('asks:')) - Number(a.t.why.startsWith('asks:')) || order.indexOf(a.t.verdict) - order.indexOf(b.t.verdict));
     for (const { s, t } of judged) {
       const state = isRunning(s.id, sessionsDir) ? 'running' : last?.has(s.id) ? 'open at last shutdown' : 'not running';
       console.log(`${s.id}  ${state.padEnd(21)}  ${VERDICT_LABEL[t.verdict].padEnd(28)}  ${s.title.slice(0, 60)}\n    ${t.why}  (last written ${localTime(s.lastActivity)})`);

@@ -73,12 +73,11 @@ const SESSION_ID = /^[\w-]{1,100}$/;
 
 /**
  * A session that ends its turn on a question to the user: its `<id>.asks` (for `jirallm asks`, `jirallm ui`,
- * `jirallm resume`), and, when the turn was not one the user started (a change delivery, a teammate's
- * message woke it), a toast "#2c22 <title> asks: …" whose "Go to session" brings its terminal up. With many
- * sessions open, the user could not tell which one was waiting for them (2026-12-10). The prompt hook
- * removes `.asks` when the user writes in the session.
+ * `jirallm resume`, every session's status line) and a toast "#2c22 <title>: asks …" whose "Go to session"
+ * brings its terminal up. With many sessions open, the user could not tell which one was waiting for them
+ * (2026-12-10). The prompt hook removes `.asks` when the user writes in the session.
  */
-function noteQuestion(entries, from) {
+function noteQuestion() {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
@@ -88,10 +87,16 @@ function noteQuestion(entries, from) {
     return;
   }
   const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
+  let before = '';
+  try {
+    before = JSON.parse(readFileSync(file, 'utf8')).text ?? '';
+  } catch {
+    // No question pending before.
+  }
+  // Claude is blocked here: always a toast (the user may have moved to another terminal right after
+  // prompting), once per question; the same question again keeps its time.
+  if (before === short) return;
   writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short }));
-  const opener = entries[from]?.message?.content;
-  const byUser = !(typeof opener === 'string' && /^\s*<(?:task-notification|cross-session-message|agent-message)\b/.test(opener));
-  if (byUser) return; // The user is looking at this terminal: they see the question.
   const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
   const tag = `#${id.slice(0, 4)}`;
   const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);
@@ -106,7 +111,7 @@ try {
   let from = entries.length - 1;
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
   try {
-    noteQuestion(entries, from);
+    noteQuestion();
   } catch {
     // A notice is a bonus.
   }

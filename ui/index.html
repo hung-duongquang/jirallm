@@ -1403,7 +1403,10 @@ function resumeAllButton(list) {
 }
 async function refreshSessions() {
   try {
-    const list = await api('/api/sessions?dir=' + encodeURIComponent(outDir()));
+    // Sessions blocked on a question to the user first (Claude waits there), oldest question first.
+    const list = (await api('/api/sessions?dir=' + encodeURIComponent(outDir()))).map((s, i) => ({ s, i }))
+      .sort((a, b) => Number(!!(b.s.asks && b.s.running)) - Number(!!(a.s.asks && a.s.running)) || (a.s.asks && b.s.asks ? a.s.asks.at.localeCompare(b.s.asks.at) : a.i - b.i))
+      .map((x) => x.s);
     slackTags = await api('/api/slack-tags?dir=' + encodeURIComponent(outDir())).catch(() => []);
     const unread = list.reduce((n, s) => n + s.deliveries.filter((d) => !d.read).length, 0) + slackTags.filter((t) => !t.handledAt).length;
     $('sessionsBadge').textContent = unread ? String(unread) : '';
