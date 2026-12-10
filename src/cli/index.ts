@@ -63,7 +63,7 @@ import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
 import { runNotify, type NotifyOptions } from './commands/notify.js';
-import { runWho } from './commands/who.js';
+import { runFocus, runWho } from './commands/who.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
 import {
@@ -2293,6 +2293,7 @@ program
   .command('notify <text...>')
   .description('Show a toast on this computer for something a teammate asked you ("<KEY> · <who>: <ask> → <what the session does>"); Claude sends the same to the phone with PushNotification')
   .option('--url <url>', 'Link the toast opens (the Slack thread, the PR)')
+  .option('--session <id>', 'This session\'s id: the toast gets "Go to session", which brings its VS Code terminal to the front')
   .action((words: string[], opts: NotifyOptions) => {
     try { runNotify(words, opts); } catch (err) { exitOnError(err); }
   });
@@ -2303,6 +2304,14 @@ program
   .option('--output-dir <dir>', 'Export folder', './jira-export')
   .action((target: string, opts: { outputDir?: string }) => {
     try { runWho(target, opts); } catch (err) { exitOnError(err); }
+  });
+
+program
+  .command('focus <session>')
+  .description('Bring a Claude session\'s VS Code terminal to the front, to answer it: its resume id (or first characters), words of its tab title, or a link / key it has (as `who`); a closed one is resumed')
+  .option('--output-dir <dir>', 'Export folder', './jira-export')
+  .action((query: string, opts: { outputDir?: string }) => {
+    try { runFocus(query, opts); } catch (err) { exitOnError(err); }
   });
 
 program

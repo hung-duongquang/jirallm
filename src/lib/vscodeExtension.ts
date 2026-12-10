@@ -151,6 +151,12 @@ export function resumeUri(id: string, cwd: string, title: string): string {
   return `vscode://${EXTENSION_ID}/resume?${q.toString()}`;
 }
 
+/** Link that brings a running session's VS Code terminal to the front (resumes it when it runs nowhere in that window). */
+export function focusUri(id: string, cwd: string): string {
+  const q = new URLSearchParams({ id, cwd });
+  return `vscode://${EXTENSION_ID}/focus?${q.toString()}`;
+}
+
 /** Link that starts a new Claude session in VS Code for a Slack thread that tags the user (`jirallm slack:handle <dir>`). */
 export function handleUri(dir: string, cwd: string): string {
   const q = new URLSearchParams({ tag: dir, cwd });

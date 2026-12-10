@@ -48,14 +48,72 @@ function run(cwd, command) {
   terminal.sendText(command);
 }
 
+/** pid → parent pid of every process (Windows: one CIM query; elsewhere `ps`). */
+function parentMap() {
+  const { execFileSync } = require('child_process');
+  const map = new Map();
+  try {
+    const out =
+      process.platform === 'win32'
+        ? execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'], { encoding: 'utf8', windowsHide: true, timeout: 15000 })
+        : execFileSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8', timeout: 15000 });
+    for (const line of out.split('\n')) {
+      const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+      if (pid > 0) map.set(pid, ppid);
+    }
+  } catch (err) {
+    log(`process list failed: ${err}`);
+  }
+  return map;
+}
+
+/**
+ * The terminal of a running Claude session: the one whose shell is an ancestor of the session's Claude
+ * Code process (its pid is line 4 of <sessions dir>/<id>.start, written by the plugin's SessionStart hook).
+ */
+async function terminalOf(id) {
+  let claudePid = 0;
+  try {
+    claudePid = Number(fs.readFileSync(path.join(os.tmpdir(), 'jirallm-sessions', `${id}.start`), 'utf8').split('\n')[3]?.trim());
+  } catch {
+    return undefined;
+  }
+  if (!(claudePid > 0)) return undefined;
+  const parents = parentMap();
+  const ancestors = new Set();
+  for (let pid = claudePid, i = 0; pid > 0 && i < 30; pid = parents.get(pid) ?? 0, i++) ancestors.add(pid);
+  for (const t of vscode.window.terminals) {
+    const shell = await t.processId;
+    if (shell && ancestors.has(shell)) return t;
+  }
+  return undefined;
+}
+
 exports.activate = (context) => {
   log(`activated in ${vscode.workspace.name ?? '(no folder)'}`);
   context.subscriptions.push(
     vscode.window.registerUriHandler({
-      handleUri(uri) {
+      async handleUri(uri) {
         log(`link ${uri.path}?${uri.query}`);
         const q = new URLSearchParams(uri.query);
         const cwd = q.get('cwd') ?? '';
+        // /focus?id=<session>: bring the terminal the session runs in to the front (a session waiting for
+        // the user's go); resume it in a new terminal when it does not run in this window.
+        if (uri.path === '/focus') {
+          const id = q.get('id') ?? '';
+          if (!SESSION_ID.test(id)) {
+            vscode.window.showErrorMessage(`jirallm: not a Claude session id: ${id}`);
+            return;
+          }
+          const terminal = await terminalOf(id);
+          if (terminal) {
+            terminal.show(false);
+            return;
+          }
+          log(`focus ${id}: no terminal in this window, resuming`);
+          run(cwd, `jirallm resume ${id}`);
+          return;
+        }
         if (uri.path === '/handle' && q.has('ticket')) {
           const key = q.get('ticket') ?? '';
           if (!TICKET_KEY.test(key)) {

@@ -7,7 +7,9 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { extensionAvailable, focusUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { followList, itemsNamed, ticketList } from './follows.js';
+import { sessionCwd } from './notify.js';
 import { VERDICT_LABEL } from './sessionTriage.js';
 import { claudeSessions, type SessionOverview } from './sessions.js';
 
@@ -88,5 +90,39 @@ export function whoText(hits: WhoHit[], target: string, sessionsDir = path.join(
 
 export function runWho(target: string, opts: { outputDir?: string }): void {
   const outputDir = path.resolve(opts.outputDir ?? 'jira-export');
-  console.log(whoText(whoHas(outputDir, target), target));
+  const hits = whoHas(outputDir, target);
+  console.log(whoText(hits, target));
+  if (hits.some((h) => h.session.running)) console.log('\nTo answer one: `jirallm focus <its title or resume id>` brings its terminal to the front in VS Code.');
+}
+
+/**
+ * The sessions `query` names: a session id (or its first characters), words of its tab title, or a
+ * link / key it has (as `who`). Running sessions only, unless none runs.
+ */
+export function sessionsNamed(outputDir: string, query: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): SessionOverview[] {
+  const all = claudeSessions(outputDir, 7, sessionsDir);
+  const q = query.trim().toLowerCase();
+  let found = /^[0-9a-f-]{6,}$/.test(q) ? all.filter((s) => s.id.startsWith(q)) : [];
+  if (!found.length) found = all.filter((s) => s.title.toLowerCase().includes(q));
+  if (!found.length) found = whoHas(outputDir, query, sessionsDir).map((h) => h.session);
+  const running = found.filter((s) => s.running);
+  return running.length ? running : found;
+}
+
+/** `jirallm focus <query>`: brings the session's VS Code terminal to the front (the extension finds it by its Claude process). */
+export function runFocus(query: string, opts: { outputDir?: string }): void {
+  const outputDir = path.resolve(opts.outputDir ?? 'jira-export');
+  const found = sessionsNamed(outputDir, query);
+  if (!found.length) throw new Error(`No Claude session matches "${query}". \`jirallm resume\` lists them.`);
+  if (found.length > 1) {
+    console.log(`${found.length} sessions match "${query}"; say which (title words or resume id):`);
+    for (const s of found) console.log(`- "${s.title}" (${s.running ? 'running' : 'closed'}) — ${s.id}`);
+    return;
+  }
+  const s = found[0]!;
+  if (!extensionAvailable()) throw new Error('The jirallm VS Code extension is not in this install.');
+  const err = installExtension();
+  if (err) throw new Error(err);
+  openUri(focusUri(s.id, sessionCwd(s.id)));
+  console.log(`Brought "${s.title}" to the front in VS Code${s.running ? '' : ' (it was closed: resuming it in a new terminal)'}.`);
 }
