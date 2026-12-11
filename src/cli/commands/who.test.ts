@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { lastWords, whoHas, whoText } from './who.js';
+import { lastWords, tagHandlers, whoHas, whoText } from './who.js';
 
 describe('who', () => {
   it('names the sessions that follow a thread or work on a ticket it names, by their tab title, with their last words', () => {
@@ -33,5 +33,8 @@ describe('who', () => {
     expect(text).toContain('last said: Waiting for your go on the test.');
     expect(lastWords('s2', sessionsDir)).toBe('Done.');
     expect(whoText([], 'ZOD-1')).toMatch(/^No Claude session has ZOD-1/);
+    expect(tagHandlers(outputDir, ['c1-1796871297118839', 'c1-1'], sessionsDir)).toEqual({
+      'c1-1796871297118839': { id: 's1', title: 'ZOD-4455 jirallm implementation', running: false, via: 'follows it, works on ZOD-4455' },
+    });
   });
 });

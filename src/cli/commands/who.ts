@@ -18,7 +18,13 @@ const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
 export type WhoHit = { session: SessionOverview; via: string[] };
 
 /** The sessions that follow what `target` names, or work on a ticket it names (a Slack thread: the tickets of its export too). */
-export function whoHas(outputDir: string, target: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): WhoHit[] {
+export function whoHas(
+  outputDir: string,
+  target: string,
+  sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'),
+  now = Date.now(),
+  sessions: SessionOverview[] = claudeSessions(outputDir, 7, sessionsDir, now)
+): WhoHit[] {
   const items = new Set(itemsNamed(target).map((i) => i.toLowerCase()));
   const keys = new Set((target.toUpperCase().match(KEY) ?? []).filter((k) => !/^P\d/.test(k)));
   const slackDir = [...items].find((i) => i.startsWith('slack/'))?.slice(6);
@@ -30,7 +36,7 @@ export function whoHas(outputDir: string, target: string, sessionsDir = path.joi
     }
   }
   const hits: WhoHit[] = [];
-  for (const s of claudeSessions(outputDir, 7, sessionsDir, now)) {
+  for (const s of sessions) {
     const via: string[] = [];
     if (followList(s.id, sessionsDir).some((f) => items.has(f.toLowerCase()) || (f.startsWith('below/') && items.has(`slack/${f.slice(6)}`)))) via.push('follows it');
     const mine = ticketList(s.id, sessionsDir).filter((k) => keys.has(k.toUpperCase()));
@@ -39,6 +45,25 @@ export function whoHas(outputDir: string, target: string, sessionsDir = path.joi
   }
   // Running first, then the most recent.
   return hits.sort((a, b) => Number(b.session.running) - Number(a.session.running) || b.session.lastActivity.localeCompare(a.session.lastActivity));
+}
+
+/** What the ui shows beside a Slack tag: the session that has its thread (running first), if any. */
+export type TagHandler = { id: string; title: string; running: boolean; via: string };
+
+/** For each Slack tag folder, the session that has the thread (follows it, or works on a ticket it names). */
+export function tagHandlers(
+  outputDir: string,
+  dirs: string[],
+  sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'),
+  now = Date.now()
+): Record<string, TagHandler> {
+  const sessions = claudeSessions(outputDir, 7, sessionsDir, now);
+  const out: Record<string, TagHandler> = {};
+  for (const dir of dirs) {
+    const hit = whoHas(outputDir, `slack/${dir}`, sessionsDir, now, sessions)[0];
+    if (hit) out[dir] = { id: hit.session.id, title: hit.session.title, running: hit.session.running, via: hit.via.join(', ') };
+  }
+  return out;
 }
 
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

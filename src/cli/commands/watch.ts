@@ -18,7 +18,8 @@ import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
 import { bumpTagsOnReplies, pendingTriage, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
-import { extensionAvailable, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
+import { extensionAvailable, focusUri, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
+import { tagHandlers, type TagHandler } from './who.js';
 
 export type WatchOptions = {
   org?: string;
@@ -500,10 +501,22 @@ function toastTags(outputDir: string, tags: SlackTag[]): void {
   if (!tags.length || process.platform !== 'win32') return;
   const workspace = path.dirname(path.resolve(outputDir));
   const vscode = extensionAvailable() && !installExtension();
-  for (const t of tags.slice(-3)) {
+  const shown = tags.slice(-3);
+  // The session that has the thread already (follows it or works on its ticket, running or closed):
+  // the toast names it and offers Go to session instead of a second session on the same thread.
+  let handlers: Record<string, TagHandler> = {};
+  try {
+    handlers = tagHandlers(outputDir, shown.map((t) => t.dir));
+  } catch {
+    // Toasts without who has what.
+  }
+  for (const t of shown) {
     const title = t.repliedAt ? `${t.from} replied in ${t.where}, in a thread you were tagged in` : `${t.from} tagged you in ${t.where}`;
-    toast(t.routedTo ? `${title} → the ${t.routedTo.key} session has it` : title, [t.text], t.url, [
-      ...(vscode && !t.routedTo ? [{ label: 'Handle in Claude', url: handleUri(t.dir, workspace) }] : []),
+    const h = handlers[t.dir];
+    const who = h ? `${h.title.replace(/\s+·\s+#[0-9a-f]{2,4}$/i, '').slice(0, 40)} #${h.id.slice(0, 4)}${h.running ? '' : ' (closed)'}` : '';
+    toast(h ? `${title} → ${who} has it` : t.routedTo ? `${title} → the ${t.routedTo.key} session has it` : title, [t.text], t.url, [
+      ...(vscode && h ? [{ label: 'Go to session', url: focusUri(h.id, workspace) }] : []),
+      ...(vscode && !h && !t.routedTo ? [{ label: 'Handle in Claude', url: handleUri(t.dir, workspace) }] : []),
       { label: 'Open in Slack', url: t.url },
     ]);
   }

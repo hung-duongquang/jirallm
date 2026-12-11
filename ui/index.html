@@ -1266,12 +1266,15 @@ function renderTags() {
   const rows = slackTags.slice(0, 10).map((t) => `<li class="tag-row">
       <span class="meta">${ago(t.repliedAt ?? new Date(Number(t.ts) * 1000).toISOString())}</span>
       <span style="flex:1"><b>${esc(t.from)}</b> in ${esc(t.where)}${t.replies ? ` <span class="meta" title="Replies in the thread since you were tagged, without a new tag">(+${t.replies} repl${t.replies === 1 ? "y" : "ies"})</span>` : ""}: ${esc(t.text)}</span>
-      ${t.routedTo ? `<span class="read" title="Handed to the running session that works on this ticket; it follows the thread">→ ${esc(t.routedTo.key)} session</span>` : t.handledAt ? `<span class="read" title="A Claude session was started on it">✓ handled</span>` : ''}
+      ${t.handler
+        ? `<span class="read" title="This session has the thread (${esc(t.handler.via)}); ${t.handler.running ? 'it runs now' : 'it is closed: Go to session resumes it'}">→ ${esc((t.handler.title || '').replace(/\s+·\s+#[0-9a-f]{2,4}$/i, '').slice(0, 50))} #${esc(t.handler.id.slice(0, 4))}${t.handler.running ? '' : ' (closed)'}</span>`
+        : t.routedTo ? `<span class="read" title="Handed to the running session that works on this ticket; it follows the thread">→ ${esc(t.routedTo.key)} session</span>` : t.handledAt ? `<span class="read" title="A Claude session was started on it">✓ handled</span>` : ''}
       <a href="${esc(t.url)}" target="_blank" rel="noopener">Slack</a>
       <button class="tag-dismiss" data-tag="${esc(t.dir)}" title="Remove it from this list">Dismiss</button>
-      <button class="primary tag-handle" data-tag="${esc(t.dir)}" title="Starts a new Claude session on this thread (jirallm slack:handle): Claude reads it and tells you what is asked; it asks before writing anything">${t.handledAt ? 'Handle again' : 'Handle in Claude'}</button>
+      ${t.handler ? `<a class="primary" href="vscode://jirallm.jirallm-sessions/focus?id=${encodeURIComponent(t.handler.id)}" title="Brings the session that has this thread to the front (resumes it when closed)">Go to session</a>` : ''}
+      <button class="${t.handler ? '' : 'primary '}tag-handle" data-tag="${esc(t.dir)}" title="Starts a new Claude session on this thread (jirallm slack:handle): Claude reads it and tells you what is asked; it asks before writing anything${t.handler ? '. A session has it already: Go to session continues there' : ''}">${t.handledAt || t.handler ? 'Handle again' : 'Handle in Claude'}</button>
     </li>`).join('');
-  return `<div class="sess"><div class="sess-head"><span class="sess-title">Slack messages that tag you</span><span class="meta">not followed by a running session</span></div><ul>${rows}</ul></div>`;
+  return `<div class="sess"><div class="sess-head"><span class="sess-title">Slack messages that tag you</span><span class="meta">→ the session that has the thread, if any</span></div><ul>${rows}</ul></div>`;
 }
 function renderSessions(list) {
   $('previewHead').hidden = true;

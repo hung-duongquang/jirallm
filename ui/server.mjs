@@ -479,7 +479,17 @@ async function handle(req, res) {
       }
       case 'GET /api/slack-tags': {
         // Slack messages that tagged the user, as `jirallm watch` found them (newest first, not dismissed).
-        sendJson(res, 200, lib.readTags(resolveOutputDir(url.searchParams.get('dir'))).tags.filter((t) => !t.dismissed));
+        // Each with `handler`: the session that has the thread (follows it or works on its ticket), so the
+        // ui says who handles it and offers Go to session before a second session is started on it.
+        const outputDir = resolveOutputDir(url.searchParams.get('dir'));
+        const tags = lib.readTags(outputDir).tags.filter((t) => !t.dismissed);
+        let handlers = {};
+        try {
+          handlers = lib.tagHandlers(outputDir, tags.slice(0, 10).map((t) => t.dir));
+        } catch {
+          // The list without who has what.
+        }
+        sendJson(res, 200, tags.map((t) => (handlers[t.dir] ? { ...t, handler: handlers[t.dir] } : t)));
         return;
       }
       case 'POST /api/slack-tags/handle': {
