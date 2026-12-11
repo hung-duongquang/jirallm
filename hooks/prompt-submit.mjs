@@ -365,8 +365,19 @@ try {
 }
 
 // The user wrote in this session: a question it was waiting on (stop.mjs `.asks`) is answered.
+// Its phone reminder (`phone`: items in Slack's Later list, `jirallm notify --phone`) goes with it.
 try {
-  if (userPrompt && /^[\w-]{1,100}$/.test(input.session_id ?? '')) unlinkSync(path.join(sessionsDir, `${input.session_id}.asks`));
+  if (userPrompt && /^[\w-]{1,100}$/.test(input.session_id ?? '')) {
+    const file = path.join(sessionsDir, `${input.session_id}.asks`);
+    let phone = [];
+    try {
+      phone = JSON.parse(readFileSync(file, 'utf8')).phone ?? [];
+    } catch {
+      // Unreadable: just remove it.
+    }
+    unlinkSync(file);
+    if (Array.isArray(phone) && phone.length) jirallmDetached(['asks', '--done', ...phone.filter((p) => /^\w{1,40}$/.test(p))]);
+  }
 } catch {
   // None pending.
 }

@@ -367,20 +367,23 @@ export class SlackClient {
    * A Slackbot reminder to the token's owner a few seconds from now. A message you post to yourself
    * never notifies; a reminder does, so it reaches the phone's Slack app.
    */
-  async remindSelf(text: string, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<void> {
+  async remindSelf(text: string, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<string[]> {
     const due = Math.floor(this.now() / 1000) + 5;
     await this.call('reminders.add', { text, time: String(due) });
-    // Once it has fired (and pushed), mark it complete so it does not sit in Slack's "Later" list
-    // waiting for a click: the jirallm ui and status line keep track of the open question instead.
-    // A fired reminder is gone from reminders.*; its Later item (saved.*) is what the click completes.
+    // A fired reminder is gone from reminders.*; what stays is its item in Slack's "Later" list
+    // (saved.*) until someone completes it. Returns those items' ids once it has fired.
     await sleep(15_000);
     const { saved_items: items = [] } = await this.call<{
       saved_items?: { item_id: string; item_type: string; date_due?: number; date_completed?: number }[];
     }>('saved.list', { limit: '50' });
-    for (const item of items) {
-      if (item.item_type !== 'reminder' || item.date_due !== due || item.date_completed) continue;
-      await this.call('saved.update', { item_id: item.item_id, item_type: 'reminder', mark: 'completed' });
-    }
+    return items
+      .filter((item) => item.item_type === 'reminder' && item.date_due === due && !item.date_completed)
+      .map((item) => item.item_id);
+  }
+
+  /** Marks a reminder's item in Slack's "Later" list complete, like its Mark as complete button. */
+  async completeLater(itemId: string): Promise<void> {
+    await this.call('saved.update', { item_id: itemId, item_type: 'reminder', mark: 'completed' });
   }
 
   /** The Slack user id of the token's owner (auth.test, once per client); '' when unknown. */

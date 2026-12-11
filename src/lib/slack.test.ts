@@ -391,7 +391,7 @@ describe('parseSince', () => {
 });
 
 describe('SlackClient.remindSelf', () => {
-  it('adds a reminder due in 5 s and completes only its Later item once it fired', async () => {
+  it('adds a reminder due in 5 s and returns only its Later item once it fired', async () => {
     const calls: string[] = [];
     const fetchImpl = (async (url: string, init: { body: string }) => {
       const method = url.split('/').pop()!;
@@ -405,7 +405,9 @@ describe('SlackClient.remindSelf', () => {
       return new Response(JSON.stringify({ ok: true, saved_items: method === 'saved.list' ? items : undefined }));
     }) as unknown as typeof fetch;
     const sleep = vi.fn(async () => {});
-    await new SlackClient({ token: 'xoxp-1' }, fetchImpl, undefined, () => 1_000_000).remindSelf('hi', sleep);
+    const client = new SlackClient({ token: 'xoxp-1' }, fetchImpl, undefined, () => 1_000_000);
+    expect(await client.remindSelf('hi', sleep)).toEqual(['Sa1']);
+    await client.completeLater('Sa1');
     expect(sleep).toHaveBeenCalledWith(15_000);
     expect(calls).toEqual([
       'reminders.add text=hi&time=1005',

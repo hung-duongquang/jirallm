@@ -94,8 +94,11 @@ function noteQuestion() {
   if (!question) return;
   const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
   let before = '';
+  let phone = [];
   try {
-    before = JSON.parse(readFileSync(file, 'utf8')).text ?? '';
+    const old = JSON.parse(readFileSync(file, 'utf8'));
+    before = old.text ?? '';
+    phone = Array.isArray(old.phone) ? old.phone : [];
   } catch {
     // No question pending before.
   }
@@ -103,6 +106,9 @@ function noteQuestion() {
   // prompting), once per question; the same question again keeps its time.
   if (before === short) return;
   writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short }));
+  // A new question replaces the old one: so does its phone reminder in Slack's Later list.
+  const done = phone.filter((p) => /^\w{1,40}$/.test(p));
+  if (done.length) jirallmDetached(['asks', '--done', ...done]);
   const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
   const tag = `#${id.slice(0, 4)}`;
   const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);

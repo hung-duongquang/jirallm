@@ -2,7 +2,7 @@
 // shows it like a Slack mention. Claude's own PushNotification reaches the phone (Remote Control);
 // the agent guide has a session send both, once when it picks the request up and once when it is done.
 // With --session, the toast's "Go to session" brings that session's VS Code terminal to the front.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, focusUri, installExtension } from '../../lib/vscodeExtension.js';
@@ -17,25 +17,67 @@ export function phoneText(text: string, url?: string): string {
   return `${text.replace(/\s+/g, ' ').trim()}\n${url ? `${url}\n` : ''}Answer in the Claude app: ${CLAUDE_SESSIONS_URL}`;
 }
 
+export type PhoneClient = Pick<SlackClient, 'remindSelf' | 'completeLater'>;
+
+async function phoneClient(): Promise<PhoneClient | undefined> {
+  return (await hasSlackToken()) ? new SlackClient(await loadSlackAuth()) : undefined;
+}
+
+const SESSIONS_DIR = path.join(os.tmpdir(), 'jirallm-sessions');
+
+/** The session's pending question file (`<id>.asks`, stop.mjs), parsed; undefined when none. */
+function readAsks(file: string): { at?: string; text?: string; phone?: string[] } | undefined {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as { at?: string; text?: string; phone?: string[] };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * --phone: the notice as a Slackbot reminder to yourself, so the phone's Slack app shows it wherever
- * the user is. Skipped, with a line, when Slack is not set up or refuses.
+ * the user is. Its item in Slack's "Later" list then behaves like the jirallm ui's question banner:
+ * with a session whose question (`<id>.asks`) is still open, the item ids go into that file and stay
+ * until the user answers in the session (the prompt hook completes them, `jirallm asks --done`);
+ * otherwise (no session, or already answered) they are completed right away.
+ * Skipped, with a line, when Slack is not set up or refuses.
  */
 export async function remindPhone(
   text: string,
-  url?: string,
-  remind?: (text: string) => Promise<void>
+  opts: { url?: string; session?: string; sessionsDir?: string; client?: PhoneClient } = {}
 ): Promise<string> {
   try {
-    if (!remind) {
-      if (!(await hasSlackToken())) return 'Phone: Slack not set up (`jirallm slack:auth`), skipped.';
-      const client = new SlackClient(await loadSlackAuth());
-      remind = (t) => client.remindSelf(t);
+    const client = opts.client ?? (await phoneClient());
+    if (!client) return 'Phone: Slack not set up (`jirallm slack:auth`), skipped.';
+    const file =
+      opts.session && /^[\w-]{1,100}$/.test(opts.session)
+        ? path.join(opts.sessionsDir ?? SESSIONS_DIR, `${opts.session}.asks`)
+        : '';
+    const asked = file ? readAsks(file)?.at : undefined;
+    const items = await client.remindSelf(phoneText(text, opts.url));
+    const now = file ? readAsks(file) : undefined;
+    if (asked && now?.at === asked) {
+      try {
+        // r+: never brings back a file the prompt hook removed meanwhile (the content only grows).
+        writeFileSync(file, JSON.stringify({ ...now, phone: [...(now.phone ?? []), ...items] }), { flag: 'r+' });
+        return 'Phone: sent as a Slackbot reminder; it stays in Later until you answer the session.';
+      } catch {
+        // Answered meanwhile: complete it below.
+      }
     }
-    await remind(phoneText(text, url));
+    for (const id of items) await client.completeLater(id);
     return 'Phone: sent as a Slackbot reminder (marked complete once it fired).';
   } catch (err) {
     return `Phone: not sent (${err instanceof Error ? err.message : String(err)}).`;
+  }
+}
+
+/** `jirallm asks --done <item ids>`: the hooks' way to complete phone reminders of answered questions. */
+export async function completePhone(itemIds: string[], client?: PhoneClient): Promise<void> {
+  const c = client ?? (await phoneClient());
+  if (!c) return;
+  for (const id of itemIds) {
+    if (/^\w{1,40}$/.test(id)) await c.completeLater(id).catch(() => {});
   }
 }
 

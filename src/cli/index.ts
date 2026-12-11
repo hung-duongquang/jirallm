@@ -62,7 +62,7 @@ import { runPrContext, type PrContextOptions } from './commands/prContext.js';
 import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
-import { remindPhone, runNotify, type NotifyOptions } from './commands/notify.js';
+import { completePhone, remindPhone, runNotify, type NotifyOptions } from './commands/notify.js';
 import { runAsks, runFocus, runWho } from './commands/who.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
@@ -2299,7 +2299,7 @@ program
   .action(async (words: string[], opts: NotifyOptions & { phone?: boolean }) => {
     try {
       runNotify(words, opts);
-      if (opts.phone) console.log(await remindPhone(words.join(' '), opts.url));
+      if (opts.phone) console.log(await remindPhone(words.join(' '), { url: opts.url, session: opts.session }));
     } catch (err) {
       exitOnError(err);
     }
@@ -2317,8 +2317,14 @@ program
   .command('asks')
   .description('Every running Claude session waiting on a question to you, with its #tag (`jirallm focus <tag>` jumps to it)')
   .option('--output-dir <dir>', 'Export folder', './jira-export')
-  .action((opts: { outputDir?: string }) => {
-    try { runAsks(opts); } catch (err) { exitOnError(err); }
+  .option('--done <itemIds...>', "Complete these phone reminders in Slack's Later list (the hooks run it when a question is answered or replaced)")
+  .action(async (opts: { outputDir?: string; done?: string[] }) => {
+    try {
+      if (opts.done) await completePhone(opts.done);
+      else runAsks(opts);
+    } catch (err) {
+      exitOnError(err);
+    }
   });
 
 program
