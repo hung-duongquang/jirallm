@@ -1,0 +1,50 @@
+import { mkdtempSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ACTIONABLE, MAX_RUNNING, sessionsToReopen, takeWake } from './autoReopen.js';
+import type { ClosedNews } from './closedSessions.js';
+
+const news = (id: string, lines: string[], cwd = 'C:/ws'): ClosedNews => ({ id, title: `T ${id}`, lines, cwd });
+
+describe('auto-reopen', () => {
+  it('counts failed CI, review threads, replies and tags as needing action, not merges or approvals', () => {
+    expect(ACTIONABLE.test('PR #7 (ZOD-1): CI failed: Build')).toBe(true);
+    expect(ACTIONABLE.test('PR #7 (ZOD-1): 1 new review thread(s)/repl(ies) awaiting me')).toBe(true);
+    expect(ACTIONABLE.test('slack/c1-2: 3 new replies')).toBe(true);
+    expect(ACTIONABLE.test('slack/c1-2: someone tagged you in a group DM')).toBe(true);
+    expect(ACTIONABLE.test('PR #7 (ZOD-1): author pushed (head now abc1234)')).toBe(true);
+    expect(ACTIONABLE.test('PR #7 (ZOD-1): merged')).toBe(false);
+    expect(ACTIONABLE.test('PR #7 (ZOD-1): github-actions reviewed: APPROVED')).toBe(false);
+  });
+
+  it('reopens only sessions with actionable news, one session per news line, at most two a round', () => {
+    const due = sessionsToReopen([
+      news('a', ['PR #7: CI failed: Build']),
+      news('b', ['PR #7: CI failed: Build']),
+      news('c', ['PR #8: merged']),
+      news('d', ['slack/c1-2: 1 new reply']),
+      news('e', ['slack/c1-3: 1 new reply']),
+    ], {}, 0);
+    expect(due.map((d) => d.news.id)).toEqual(['a', 'd']);
+  });
+
+  it('does not reopen for the same news twice, without a folder, or while many sessions run', () => {
+    expect(sessionsToReopen([news('a', ['PR #7: CI failed: Build'])], { a: 'PR #7: CI failed: Build' }, 0)).toEqual([]);
+    expect(sessionsToReopen([news('a', ['PR #7: CI failed: Build'], '')], {}, 0)).toEqual([]);
+    expect(sessionsToReopen([news('a', ['PR #7: CI failed: Build'])], {}, MAX_RUNNING)).toEqual([]);
+    expect(sessionsToReopen([news('a', ['PR #7: CI failed: Build', 'PR #7: 1 new reply'])], { a: 'PR #7: CI failed: Build' }, 0)).toHaveLength(1);
+  });
+
+  it('takes a fresh wake marker once, and ignores a stale one', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'reopen-'));
+    writeFileSync(path.join(dir, 'x.wake'), 'now');
+    expect(takeWake('x', dir)).toBe(true);
+    expect(existsSync(path.join(dir, 'x.wake'))).toBe(false);
+    expect(takeWake('x', dir)).toBe(false);
+    writeFileSync(path.join(dir, 'y.wake'), 'old');
+    const old = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(path.join(dir, 'y.wake'), old, old);
+    expect(takeWake('y', dir)).toBe(false);
+  });
+});

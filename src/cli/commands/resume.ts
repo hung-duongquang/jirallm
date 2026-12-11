@@ -446,7 +446,10 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
     const s = openSessions(sessionsDir).find((o) => o.id === id);
     if (s && KEEP.has(verdictOf(s, opts, sessionsDir).verdict)) remoteName = s.title;
   }
-  const child = spawn(claudeResumeCommand(id, remoteName), { cwd, stdio: 'inherit', shell: true });
+  // Reopened by `watch --auto-reopen`: its first prompt has it handle the news (a fixed text, safe on a shell line).
+  const { takeWake, WAKE_PROMPT } = await import('./autoReopen.js');
+  const wake = takeWake(id, sessionsDir) ? ` "${WAKE_PROMPT}"` : '';
+  const child = spawn(claudeResumeCommand(id, remoteName) + wake, { cwd, stdio: 'inherit', shell: true });
   await new Promise<void>((resolve) => {
     child.on('exit', (code) => {
       dropResuming();

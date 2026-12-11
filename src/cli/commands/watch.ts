@@ -44,6 +44,8 @@ export type WatchOptions = {
   closedSessions?: boolean;
   /** true: end running sessions that are done, idle (30 min quiet) or only waiting on others (2 h) by /exit in their VS Code terminal (--auto-close). */
   autoClose?: boolean;
+  /** true: reopen closed sessions whose news needs action (CI failed, review threads, replies, tags), with a prompt to handle it (--auto-reopen). */
+  autoReopen?: boolean;
   /** true: toast what is addressed to the user (a ticket assigned to them, a mention in Jira, Confluence or GitHub) and log the mentions (--for-me). */
   forMe?: boolean;
   slackEvery?: string;
@@ -1225,6 +1227,7 @@ function install(opts: WatchOptions, outputDir: string): void {
   if (opts.autoHandle) args.push('--auto-handle');
   if (opts.closedSessions) args.push('--closed-sessions');
   if (opts.autoClose) args.push('--auto-close');
+  if (opts.autoReopen) args.push('--auto-reopen');
   if (opts.forMe) args.push('--for-me');
   args.push('--quiet');
   const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
@@ -1377,6 +1380,14 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
         if (told.length) console.log(`${stamp} told about closed sessions with news: ${told.map((n) => n.id.slice(0, 8)).join(', ')}`);
       } catch (err) {
         console.log(`${stamp} closed sessions: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`);
+      }
+    }
+    if (opts.autoReopen && !opts.dryRun) {
+      try {
+        const { autoReopenSessions } = await import('./autoReopen.js');
+        for (const line of autoReopenSessions(outputDir)) console.log(`${stamp} auto-reopen: ${line}`);
+      } catch (err) {
+        console.log(`${stamp} auto-reopen: failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`);
       }
     }
     if (opts.autoClose && !opts.dryRun) {
