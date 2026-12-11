@@ -1,0 +1,180 @@
+// Stop hook of the jirallm Claude Code plugin. When the turn that just ended did something that
+// usually settles ticket facts (submitted a PR review, merged, pushed, opened a PR, moved or
+// commented on a ticket) and did not write a ticket note, Claude is asked once to save what is worth
+// keeping with `jirallm note`. Stateless: it reads only the current turn (from the last user prompt)
+// out of the transcript, and stays quiet while Claude is already continuing for a stop hook.
+// It also writes the read receipt for jirallm change deliveries (receipt.mjs), with Claude's reply line.
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { jirallmDetached, outputDir } from './changes.mjs';
+import { shownTitle } from './ownership.mjs';
+import { ackDeliveries } from './receipt.mjs';
+
+const TAIL_BYTES = 4 * 1024 * 1024;
+const ISSUE_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
+const TRIGGERS = [
+  [/\bgh pr review\b|\bgh api\b[^\n]*\/reviews\b[^\n]*(-X|--method)\s*POST|\bgh api\b[^\n]*(-X|--method)\s*POST[^\n]*\/reviews\b/, 'submitted a PR review'],
+  [/\bgh (pr|stack) merge\b/, 'merged a PR'],
+  [/\bgh pr create\b/, 'opened a PR'],
+  [/\bgit push\b/, 'pushed'],
+  [/\bjirallm (transition|comment|start)\b/, 'changed a ticket'],
+];
+const NOTE = /\bjirallm note\b/;
+
+let input = {};
+try {
+  input = JSON.parse(readFileSync(0, 'utf8') || '{}');
+} catch {
+  process.exit(0);
+}
+
+/** The last `TAIL_BYTES` of the transcript as parsed JSONL entries (a cut first line is dropped). */
+function tailEntries(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - TAIL_BYTES);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift();
+    return lines.flatMap((l) => {
+      try {
+        return l.trim() ? [JSON.parse(l)] : [];
+      } catch {
+        return [];
+      }
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A prompt the user typed (not a tool result handed back as a user message). */
+const isUserPrompt = (e) =>
+  e.type === 'user' &&
+  (typeof e.message?.content === 'string' ||
+    (Array.isArray(e.message?.content) && e.message.content.some((c) => c.type === 'text') && !e.message.content.some((c) => c.type === 'tool_result')));
+
+/** "<someone> asked (about …):" / "wants to know …:" / "hỏi …:" before the question: a reported question. */
+const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i;
+/** A reply that says there is nothing for the user: a question still pending from before is settled. */
+export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b/i;
+
+/** The question a reply ends on ("Shall I …?", "… waiting for your go"), '' when it asks nothing. */
+export function questionOf(reply) {
+  const text = String(reply ?? '').trim();
+  if (!text) return '';
+  // Quoted text and code are not asking anything: a tip to ask "which session has this?" read as a
+  // question to the user (2026-12-10).
+  const tail = text
+    .split(/\n\s*\n/)
+    .slice(-2)
+    .join(' ')
+    .replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”|\*"[^"\n]*"\*/g, ' ')
+    .replace(/\s+/g, ' ');
+  // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
+  // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
+  const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
+  if (asked?.length) return asked.at(-1).trim();
+  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);
+  return waits ? waits[0].trim() : '';
+}
+
+const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
+const SESSION_ID = /^[\w-]{1,100}$/;
+
+/**
+ * A session that ends its turn on a question to the user: its `<id>.asks` (for `jirallm asks`, `jirallm ui`,
+ * `jirallm resume`, every session's status line) and a toast "#2c22 <title>: asks …" whose "Go to session"
+ * brings its terminal up. With many sessions open, the user could not tell which one was waiting for them
+ * (2026-12-10). The prompt hook removes `.asks` when the user writes in the session.
+ */
+function noteQuestion() {
+  const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
+  if (!id) return;
+  const file = path.join(sessionsDir, `${id}.asks`);
+  const question = questionOf(input.last_assistant_message);
+  // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
+  // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
+  // says itself there is nothing for the user (then the banner and the phone reminder go too).
+  if (!question) {
+    if (!NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
+    try {
+      const old = JSON.parse(readFileSync(file, 'utf8'));
+      unlinkSync(file);
+      const done = (Array.isArray(old.phone) ? old.phone : []).filter((p) => /^\w{1,40}$/.test(p));
+      if (done.length) jirallmDetached(['asks', '--done', ...done]);
+    } catch {
+      // Nothing pending.
+    }
+    return;
+  }
+  const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
+  let before = '';
+  let phone = [];
+  try {
+    const old = JSON.parse(readFileSync(file, 'utf8'));
+    before = old.text ?? '';
+    phone = Array.isArray(old.phone) ? old.phone : [];
+  } catch {
+    // No question pending before.
+  }
+  // Claude is blocked here: always a toast (the user may have moved to another terminal right after
+  // prompting), once per question; the same question again keeps its time.
+  if (before === short) return;
+  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short }));
+  // A new question replaces the old one: so does its phone reminder in Slack's To-do (Later) list.
+  const done = phone.filter((p) => /^\w{1,40}$/.test(p));
+  if (done.length) jirallmDetached(['asks', '--done', ...done]);
+  const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
+  const tag = `#${id.slice(0, 4)}`;
+  const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);
+  // --phone: also a Slackbot reminder, so the phone's Slack app shows the question away from the desk.
+  jirallmDetached(['notify', clean(`❓ ${tag} ${title.slice(0, 50)}: asks ${short}`), '--session', id, '--phone']);
+}
+
+try {
+  if (!existsSync(outputDir) || typeof input.transcript_path !== 'string' || !existsSync(input.transcript_path)) process.exit(0);
+  ackDeliveries(input.session_id, input.transcript_path, input.last_assistant_message);
+  if (input.stop_hook_active) process.exit(0);
+  const entries = tailEntries(input.transcript_path);
+  let from = entries.length - 1;
+  while (from >= 0 && !isUserPrompt(entries[from])) from--;
+  try {
+    noteQuestion();
+  } catch {
+    // A notice is a bonus.
+  }
+  const commands = entries
+    .slice(from + 1)
+    .filter((e) => e.type === 'assistant' && Array.isArray(e.message?.content))
+    .flatMap((e) => e.message.content)
+    .filter((c) => c.type === 'tool_use' && typeof c.input?.command === 'string')
+    .map((c) => c.input.command);
+  if (!commands.length || commands.some((c) => NOTE.test(c))) process.exit(0);
+  const did = [...new Set(TRIGGERS.filter(([re]) => commands.some((c) => re.test(c))).map(([, what]) => what))];
+  if (!did.length) process.exit(0);
+
+  const id = typeof input.session_id === 'string' && /^[\w-]{1,100}$/.test(input.session_id) ? input.session_id : '';
+  const keysFile = path.join(os.tmpdir(), 'jirallm-sessions', `${id}.keys`);
+  const text = `${commands.join('\n')}\n${input.last_assistant_message ?? ''}`;
+  let keys = [...new Set(text.match(ISSUE_KEY) ?? [])].filter((k) => existsSync(path.join(outputDir, k.toLowerCase())));
+  if (!keys.length && id && existsSync(keysFile)) keys = readFileSync(keysFile, 'utf8').split('\n').filter(Boolean);
+  const target = keys.length ? keys.slice(0, 3).join(', ') : 'the ticket';
+
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'Stop',
+        additionalContext:
+          `jirallm: this turn ${did.join(', ')}. If it settled anything worth keeping about ${target} that is not in Jira, git or its notes ` +
+          '(review points settled or not to re-raise, decisions and who made them, deploy env, what it waits on), save one line per fact with ' +
+          '`jirallm note <KEY> "<text>"` from the workspace root. If there is nothing to keep, end with no further reply.',
+      },
+    })
+  );
+} catch {
+  // A reminder is a bonus; never block the stop on an error.
+}
