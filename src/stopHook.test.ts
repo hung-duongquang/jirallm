@@ -5,13 +5,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** Runs hooks/stop.mjs in a scratch workspace (no real CLI on PATH: the toast call fails quietly). */
-function run(reply: string, opener: string) {
+function run(reply: string, opener: string, pending?: string) {
   const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
   const project = path.join(root, 'project');
   const temp = path.join(root, 'temp');
   const sessions = path.join(temp, 'jirallm-sessions');
   mkdirSync(path.join(project, 'jira-export'), { recursive: true });
   mkdirSync(sessions, { recursive: true });
+  if (pending) writeFileSync(path.join(sessions, 's1.asks'), JSON.stringify({ at: '2026-12-11T09:35:03Z', text: pending }));
   const transcript = path.join(root, 't.jsonl');
   writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
@@ -29,5 +30,12 @@ describe('stop hook: a session waiting on the user', () => {
   it('records nothing for an answer that asks nothing', () => {
     expect(run('Pushed and replied to Trang.', 'push it')).toBeUndefined();
     expect(run('Fixed.\n\nNext time, ask *"which session has this?"* with a link, or run `jirallm who x?`.', 'fix it')).toBeUndefined();
+    // Someone else's question, reported: not one to the user.
+    expect(run('Phuong asked about the second point in the ZOD-4385 thread: has the care program always been sent along to the bundle overview?', '<task-notification>x</task-notification>')).toBeUndefined();
+  });
+
+  it('settles a pending question when a later answer says there is nothing for the user', () => {
+    expect(run('That is the analysis for Linh, so nothing for you to do.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
+    expect(run('CI is still running.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBe('Shall I reply?');
   });
 });

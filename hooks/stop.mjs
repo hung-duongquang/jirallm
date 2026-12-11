@@ -4,7 +4,7 @@
 // keeping with `jirallm note`. Stateless: it reads only the current turn (from the last user prompt)
 // out of the transcript, and stays quiet while Claude is already continuing for a stop hook.
 // It also writes the read receipt for jirallm change deliveries (receipt.mjs), with Claude's reply line.
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { jirallmDetached, outputDir } from './changes.mjs';
@@ -57,6 +57,11 @@ const isUserPrompt = (e) =>
   (typeof e.message?.content === 'string' ||
     (Array.isArray(e.message?.content) && e.message.content.some((c) => c.type === 'text') && !e.message.content.some((c) => c.type === 'tool_result')));
 
+/** "<someone> asked (about …):" / "wants to know …:" / "hỏi …:" before the question: a reported question. */
+const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i;
+/** A reply that says there is nothing for the user: a question still pending from before is settled. */
+export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b/i;
+
 /** The question a reply ends on ("Shall I …?", "… waiting for your go"), '' when it asks nothing. */
 export function questionOf(reply) {
   const text = String(reply ?? '').trim();
@@ -69,7 +74,9 @@ export function questionOf(reply) {
     .join(' ')
     .replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”|\*"[^"\n]*"\*/g, ' ')
     .replace(/\s+/g, ' ');
-  const asked = tail.match(/[^.!?\n]*\?/g);
+  // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
+  // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
+  const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
   const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);
   return waits ? waits[0].trim() : '';
@@ -90,8 +97,20 @@ function noteQuestion() {
   const file = path.join(sessionsDir, `${id}.asks`);
   const question = questionOf(input.last_assistant_message);
   // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
-  // only the user's own prompt in the session does (the prompt hook removes the file).
-  if (!question) return;
+  // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
+  // says itself there is nothing for the user (then the banner and the phone reminder go too).
+  if (!question) {
+    if (!NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
+    try {
+      const old = JSON.parse(readFileSync(file, 'utf8'));
+      unlinkSync(file);
+      const done = (Array.isArray(old.phone) ? old.phone : []).filter((p) => /^\w{1,40}$/.test(p));
+      if (done.length) jirallmDetached(['asks', '--done', ...done]);
+    } catch {
+      // Nothing pending.
+    }
+    return;
+  }
   const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
   let before = '';
   let phone = [];
