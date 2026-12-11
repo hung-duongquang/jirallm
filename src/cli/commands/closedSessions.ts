@@ -24,6 +24,8 @@ export const IMPORTANT = /\breviewed:|\bCI failed\b|: merged\b|\bnew comments?\b
 /** Written by each watch run with --closed-sessions; the hook's summary needs it to be recent. */
 export const MARKER = '.watch.closed-sessions';
 const STATE = '.watch.closed-sessions.json';
+/** Written by each `watch --auto-reopen` round (autoReopen.ts). */
+export const AUTO_REOPEN_STATE = '.watch.auto-reopen.json';
 const MARKER_FRESH_MS = 24 * 3600 * 1000;
 /** The summary at a return covers changes of the last few days (older ones are not news any more). */
 const SUMMARY_DAYS = 3;
@@ -111,6 +113,12 @@ export function sessionsNewsText(outputDir: string, exclude?: string, sessionsDi
     if (now - statSync(path.join(outputDir, MARKER)).mtimeMs > MARKER_FRESH_MS) return '';
   } catch {
     return '';
+  }
+  // With `watch --auto-reopen` the watch decides and reopens what needs action itself: nothing goes through the user.
+  try {
+    if (now - statSync(path.join(outputDir, AUTO_REOPEN_STATE)).mtimeMs < MARKER_FRESH_MS) return '';
+  } catch {
+    // Auto-reopen off.
   }
   const news = closedSessionNews(outputDir, sessionsDir, now, stampOf(now - SUMMARY_DAYS * 24 * 3600 * 1000)).filter((n) => n.id !== exclude);
   if (!news.length) return '';

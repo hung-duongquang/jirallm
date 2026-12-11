@@ -1372,7 +1372,8 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       mkdirSync(outputDir, { recursive: true });
       writeFileSync(path.join(outputDir, WATCH_AT_MARKER), `${new Date().toISOString()}${errors.length ? ` ${errors.length} error(s)` : ''}`);
     }
-    if (opts.closedSessions && !opts.dryRun) {
+    // With --auto-reopen the watch reopens what needs action itself: no toasts about closed sessions for the user.
+    if (opts.closedSessions && !opts.autoReopen && !opts.dryRun) {
       // Imported here: closedSessions builds on sessions.ts, which imports this module.
       try {
         const { notifyClosedSessions } = await import('./closedSessions.js');

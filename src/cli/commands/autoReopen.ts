@@ -14,7 +14,7 @@ import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'n
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
-import { closedSessionNews, stampOf, type ClosedNews } from './closedSessions.js';
+import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from './closedSessions.js';
 import { openJirallmWindow } from './resume.js';
 import { claudeSessions } from './sessions.js';
 
@@ -22,7 +22,7 @@ import { claudeSessions } from './sessions.js';
 export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b/i;
 export const MAX_PER_ROUND = 2;
 export const MAX_RUNNING = 8;
-const STATE = '.watch.auto-reopen.json';
+const STATE = AUTO_REOPEN_STATE;
 /** On the first run, news of the last few hours counts (what the user just saw listed); older stays quiet. */
 const FIRST_RUN_LOOKBACK_MS = 12 * 3600_000;
 /** A wake marker older than this is stale (the terminal never started). */

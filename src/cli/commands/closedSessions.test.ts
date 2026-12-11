@@ -1,8 +1,8 @@
-import { appendFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { IMPORTANT, MARKER, notifyClosedSessions, sessionsNewsText, stampOf } from './closedSessions.js';
+import { AUTO_REOPEN_STATE, IMPORTANT, MARKER, notifyClosedSessions, sessionsNewsText, stampOf } from './closedSessions.js';
 
 const T0 = Date.parse('2026-11-19T10:00:00Z');
 
@@ -63,6 +63,9 @@ describe('closed sessions with news', () => {
     expect(text).toContain('- Work on ZOD-1 (closed1): PR #12 (ZOD-1): trung-nguyenduc reviewed: COMMENTED');
     expect(text).not.toContain('ZOD-2');
     expect(sessionsNewsText(w.outputDir, 'closed1', w.sessionsDir)).toBe(''); // the asking session itself
+    writeFileSync(path.join(w.outputDir, AUTO_REOPEN_STATE), '{}');
+    expect(sessionsNewsText(w.outputDir, 'other', w.sessionsDir)).toBe(''); // auto-reopen handles it, not the user
+    unlinkSync(path.join(w.outputDir, AUTO_REOPEN_STATE));
     const old = new Date(Date.now() - 2 * 24 * 3600_000);
     utimesSync(path.join(w.outputDir, MARKER), old, old);
     expect(sessionsNewsText(w.outputDir, 'other', w.sessionsDir)).toBe(''); // the watch stopped running with it
