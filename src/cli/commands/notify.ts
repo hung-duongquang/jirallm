@@ -36,7 +36,7 @@ function readAsks(file: string): { at?: string; text?: string; phone?: string[] 
 
 /**
  * --phone: the notice as a Slackbot reminder to yourself, so the phone's Slack app shows it wherever
- * the user is. Its item in Slack's "Later" list then behaves like the jirallm ui's question banner:
+ * the user is. Its item in Slack's To-do ("Later") list then behaves like the jirallm ui's question banner:
  * with a session whose question (`<id>.asks`) is still open, the item ids go into that file and stay
  * until the user answers in the session (the prompt hook completes them, `jirallm asks --done`);
  * otherwise (no session, or already answered) they are completed right away.
@@ -60,7 +60,7 @@ export async function remindPhone(
       try {
         // r+: never brings back a file the prompt hook removed meanwhile (the content only grows).
         writeFileSync(file, JSON.stringify({ ...now, phone: [...(now.phone ?? []), ...items] }), { flag: 'r+' });
-        return 'Phone: sent as a Slackbot reminder; it stays in Later until you answer the session.';
+        return 'Phone: sent as a Slackbot reminder; it stays in your Slack To-do (Later) until you answer the session.';
       } catch {
         // Answered meanwhile: complete it below.
       }

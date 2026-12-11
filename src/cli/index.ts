@@ -1931,6 +1931,21 @@ Examples:
   });
 
 program
+  .command('new [prompt...]')
+  .description('Start a new Claude session in a VS Code terminal of the workspace, with this first prompt (e.g. "/jirallm:implement ZOD-1234"); asked from the phone, it shows up in the Claude app once it starts (Remote Control at startup)')
+  .option('--output-dir <path>', 'Export directory (the workspace is its parent)', './jira-export')
+  .option('--start <token>', 'Internal: run in the new terminal, starts claude with the saved prompt')
+  .action(async (words: string[], opts: { outputDir?: string; start?: string }) => {
+    try {
+      const { runNew, runNewStart } = await import('./commands/newSession.js');
+      if (opts.start) await runNewStart(opts.start, opts);
+      else console.log(runNew(words, opts));
+    } catch (err) {
+      exitOnError(err);
+    }
+  });
+
+program
   .command('ticket:handle <key>')
   .description('Start a new Claude session on a Jira ticket just assigned to you: it exports and reads the ticket, says what is asked and how it would approach it, and waits (the "Start in Claude" of `watch --for-me`\'s toast)')
   .option('--output-dir <path>', 'Export directory', './jira-export')
@@ -2317,7 +2332,7 @@ program
   .command('asks')
   .description('Every running Claude session waiting on a question to you, with its #tag (`jirallm focus <tag>` jumps to it)')
   .option('--output-dir <dir>', 'Export folder', './jira-export')
-  .option('--done <itemIds...>', "Complete these phone reminders in Slack's Later list (the hooks run it when a question is answered or replaced)")
+  .option('--done <itemIds...>', "Complete these phone reminders in Slack's To-do (Later) list (the hooks run it when a question is answered or replaced)")
   .action(async (opts: { outputDir?: string; done?: string[] }) => {
     try {
       if (opts.done) await completePhone(opts.done);

@@ -200,6 +200,16 @@ exports.handleUri = async (api, uri) => {
           run(cwd, `jirallm slack:handle ${tag}`);
           return;
         }
+        // /new?token=: a new Claude session (`jirallm new "<prompt>"`); the prompt waits in a file under the token.
+        if (uri.path === '/new') {
+          const token = q.get('token') ?? '';
+          if (!/^[a-f0-9]{16}$/.test(token)) {
+            vscode.window.showErrorMessage(`jirallm: not a new-session token: ${token}`);
+            return;
+          }
+          run(cwd, `jirallm new --start ${token}`);
+          return;
+        }
         if (uri.path !== '/resume') return;
         const id = q.get('id') ?? '';
         if (!SESSION_ID.test(id)) {

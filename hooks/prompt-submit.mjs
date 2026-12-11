@@ -365,7 +365,7 @@ try {
 }
 
 // The user wrote in this session: a question it was waiting on (stop.mjs `.asks`) is answered.
-// Its phone reminder (`phone`: items in Slack's Later list, `jirallm notify --phone`) goes with it.
+// Its phone reminder (`phone`: items in Slack's To-do (Later) list, `jirallm notify --phone`) goes with it.
 try {
   if (userPrompt && /^[\w-]{1,100}$/.test(input.session_id ?? '')) {
     const file = path.join(sessionsDir, `${input.session_id}.asks`);
