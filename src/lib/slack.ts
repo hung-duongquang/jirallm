@@ -363,6 +363,14 @@ export class SlackClient {
 
   private self: Promise<string> | undefined;
 
+  /**
+   * A Slackbot reminder to the token's owner a few seconds from now. A message you post to yourself
+   * never notifies; a reminder does, so it reaches the phone's Slack app.
+   */
+  async remindSelf(text: string): Promise<void> {
+    await this.call('reminders.add', { text, time: String(Math.floor(this.now() / 1000) + 5) });
+  }
+
   /** The Slack user id of the token's owner (auth.test, once per client); '' when unknown. */
   selfId(): Promise<string> {
     this.self ??= this.call<{ user_id?: string }>('auth.test', {}).then(

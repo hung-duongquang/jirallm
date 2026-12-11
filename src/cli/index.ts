@@ -62,7 +62,7 @@ import { runPrContext, type PrContextOptions } from './commands/prContext.js';
 import { runPrStatus, type PrStatusOptions } from './commands/prStatus.js';
 import { runNote, runState, type NoteOptions, type StateOptions } from './commands/state.js';
 import { runWorkflow, type WorkflowOptions } from './commands/workflow.js';
-import { runNotify, type NotifyOptions } from './commands/notify.js';
+import { remindPhone, runNotify, type NotifyOptions } from './commands/notify.js';
 import { runAsks, runFocus, runWho } from './commands/who.js';
 import { runReviewHistory, type ReviewHistoryOptions } from './commands/reviewHistory.js';
 import { runPageChildren, runPagePublish, type PageChildrenOptions, type PagePublishOptions } from './commands/pagePublish.js';
@@ -2295,8 +2295,14 @@ program
   .description('Show a toast on this computer for something a teammate asked you ("<KEY> · <who>: <ask> → <what the session does>"); Claude sends the same to the phone with PushNotification')
   .option('--url <url>', 'Link the toast opens (the Slack thread, the PR)')
   .option('--session <id>', 'This session\'s id: the toast gets "Go to session", which brings its VS Code terminal to the front')
-  .action((words: string[], opts: NotifyOptions) => {
-    try { runNotify(words, opts); } catch (err) { exitOnError(err); }
+  .option('--phone', "Also send it to the phone as a Slackbot reminder to yourself (Slack's push notification; a message to yourself would not notify)")
+  .action(async (words: string[], opts: NotifyOptions & { phone?: boolean }) => {
+    try {
+      runNotify(words, opts);
+      if (opts.phone) console.log(await remindPhone(words.join(' '), opts.url));
+    } catch (err) {
+      exitOnError(err);
+    }
   });
 
 program

@@ -106,7 +106,8 @@ function noteQuestion() {
   const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
   const tag = `#${id.slice(0, 4)}`;
   const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);
-  jirallmDetached(['notify', clean(`${tag} ${title.slice(0, 50)}: asks ${short}`), '--session', id]);
+  // --phone: also a Slackbot reminder, so the phone's Slack app shows the question away from the desk.
+  jirallmDetached(['notify', clean(`❓ ${tag} ${title.slice(0, 50)}: asks ${short}`), '--session', id, '--phone']);
 }
 
 try {

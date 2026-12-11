@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runNotify, splitNotice } from './notify.js';
+import { phoneText, remindPhone, runNotify, splitNotice } from './notify.js';
 
 describe('splitNotice', () => {
   it('uses the part before the first colon as the title', () => {
@@ -20,5 +20,22 @@ describe('runNotify', () => {
   });
   it('refuses an empty message', () => {
     expect(() => runNotify([], { show: vi.fn() })).toThrow(/Nothing to notify/);
+  });
+});
+
+describe('remindPhone', () => {
+  it('sends the notice and where to answer as a Slackbot reminder', async () => {
+    const remind = vi.fn(async () => {});
+    expect(await remindPhone('❓ #ccba ZOD-4547:  asks   reply?', undefined, remind)).toMatch(/sent/);
+    expect(remind).toHaveBeenCalledWith('❓ #ccba ZOD-4547: asks reply?\nAnswer in the Claude app: https://claude.ai/code');
+  });
+  it('puts a link between the notice and the answer line', () => {
+    expect(phoneText('x', 'https://example.test/pr/1')).toBe('x\nhttps://example.test/pr/1\nAnswer in the Claude app: https://claude.ai/code');
+  });
+  it('reports a Slack refusal instead of throwing', async () => {
+    const remind = vi.fn(async () => {
+      throw new Error('Slack reminders.add: not_allowed');
+    });
+    expect(await remindPhone('x', undefined, remind)).toBe('Phone: not sent (Slack reminders.add: not_allowed).');
   });
 });

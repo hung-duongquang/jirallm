@@ -7,6 +7,37 @@ import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, focusUri, installExtension } from '../../lib/vscodeExtension.js';
 import { toast } from './prStatus.js';
+import { hasSlackToken, loadSlackAuth, SlackClient } from '../../lib/slack.js';
+
+/** Where the phone alert sends the user: the Claude app lists the Remote Control sessions there. */
+export const CLAUDE_SESSIONS_URL = 'https://claude.ai/code';
+
+/** The Slackbot reminder text for --phone: the notice and where to answer. */
+export function phoneText(text: string, url?: string): string {
+  return `${text.replace(/\s+/g, ' ').trim()}\n${url ? `${url}\n` : ''}Answer in the Claude app: ${CLAUDE_SESSIONS_URL}`;
+}
+
+/**
+ * --phone: the notice as a Slackbot reminder to yourself, so the phone's Slack app shows it wherever
+ * the user is. Skipped, with a line, when Slack is not set up or refuses.
+ */
+export async function remindPhone(
+  text: string,
+  url?: string,
+  remind?: (text: string) => Promise<void>
+): Promise<string> {
+  try {
+    if (!remind) {
+      if (!(await hasSlackToken())) return 'Phone: Slack not set up (`jirallm slack:auth`), skipped.';
+      const client = new SlackClient(await loadSlackAuth());
+      remind = (t) => client.remindSelf(t);
+    }
+    await remind(phoneText(text, url));
+    return 'Phone: sent as a Slackbot reminder.';
+  } catch (err) {
+    return `Phone: not sent (${err instanceof Error ? err.message : String(err)}).`;
+  }
+}
 
 export type NotifyOptions = { url?: string; session?: string; show?: typeof toast };
 

@@ -14,7 +14,7 @@ function run(reply: string, opener: string) {
   mkdirSync(sessions, { recursive: true });
   const transcript = path.join(root, 't.jsonl');
   writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
-  const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: path.dirname(process.execPath) };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
   spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 });
   const asks = path.join(sessions, 's1.asks');
   return existsSync(asks) ? (JSON.parse(readFileSync(asks, 'utf8')) as { text: string }).text : undefined;
