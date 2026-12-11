@@ -33,7 +33,7 @@ export async function remindPhone(
       remind = (t) => client.remindSelf(t);
     }
     await remind(phoneText(text, url));
-    return 'Phone: sent as a Slackbot reminder.';
+    return 'Phone: sent as a Slackbot reminder (marked complete once it fired).';
   } catch (err) {
     return `Phone: not sent (${err instanceof Error ? err.message : String(err)}).`;
   }
