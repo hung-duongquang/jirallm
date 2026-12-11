@@ -1348,6 +1348,24 @@ function renderSessions(list) {
     try { await api('/api/slack-tags/dismiss', { dir: outDir(), tag: b.dataset.tag }); lastSessionsJson = ''; await refreshSessions(); }
     catch (e) { toast(e.message); b.disabled = false; }
   });
+  const news = $('resumeNews');
+  if (news) news.onclick = async () => {
+    if (news.dataset.maybe && !news.dataset.sure) {
+      news.dataset.sure = '1';
+      const label = news.textContent;
+      news.textContent = 'Some may still be open: click again';
+      setTimeout(() => { delete news.dataset.sure; news.textContent = label; }, 6000);
+      return;
+    }
+    news.disabled = true;
+    let opened = 0;
+    for (const id of news.dataset.ids.split(',')) {
+      try { await api('/api/sessions/resume', { dir: outDir(), id }); opened++; } catch (e) { toast(e.message); }
+      await new Promise((r) => setTimeout(r, 1500)); // one terminal at a time, so VS Code keeps them apart
+    }
+    toast(`Opened ${opened} session${opened === 1 ? '' : 's'} with news`);
+    setTimeout(() => { lastSessionsJson = ''; refreshSessions(); }, 5000);
+  };
   const all = $('resumeAll');
   if (all && !all.disabled) all.onclick = async () => {
     if (all.dataset.maybe && !all.dataset.sure) {
@@ -1394,8 +1412,22 @@ function verdictPill(s) {
   return `<span class="pill ${cls}" title="${esc(s.triage.why)}${close}">${esc(label)}</span>`;
 }
 const keep = (s) => !s.triage || s.triage.verdict === 'act' || s.triage.verdict === 'working';
+/**
+ * "Resume with news (N)": closed sessions that need you because of changes they have not seen yet (CI failed, replies, merges),
+ * the ones the "Closed Claude sessions with news" line names. Resume last open leaves them out when they closed before the last shutdown.
+ */
+function resumeNewsButton(list) {
+  const due = list.filter((s) => !s.running && !s.lastOpen && s.waiting > 0 && s.triage?.verdict === 'act');
+  if (!due.length) return '';
+  const maybe = due.filter((s) => s.maybeRunning).length;
+  const names = due.map((s) => `• ${s.title || s.id.slice(0, 8)}`).join('\n');
+  return `<button class="primary" id="resumeNews" data-ids="${esc(due.map((s) => s.id).join(','))}" data-maybe="${maybe ? '1' : ''}" title="Opens each closed session that has news it has not seen and needs you:&#10;${esc(names)}${maybe ? `&#10;${maybe} of them were active since this boot and may still be open: check first` : ''}">Resume with news (${due.length})</button>`;
+}
 function resumeAllButton(list) {
   if (!list.length) return '';
+  return resumeNewsButton(list) + resumeLastOpenButton(list);
+}
+function resumeLastOpenButton(list) {
   // Only the sessions that need you or are in progress: news for the others brings them back.
   const skippedDone = list.filter((s) => s.lastOpen && !s.running && !keep(s)).length;
   const due = list.filter((s) => s.lastOpen && !s.running && keep(s));
