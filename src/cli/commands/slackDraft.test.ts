@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SlackClient } from '../../lib/slack.js';
 import { richInline, toSlackRichText } from '../../lib/slackFormat.js';
-import { draftDestination, padDraftTs, SlackDrafts } from './slackDraft.js';
+import { draftDestination, padDraftTs, SlackDrafts, withThreadParent } from './slackDraft.js';
 
 describe('toSlackRichText', () => {
   it('turns markdown into the rich text Slack stores for a typed message', () => {
@@ -84,6 +84,14 @@ describe('slack:draft', () => {
     expect(await new SlackDrafts(b.client).save(dest, 'v2')).toEqual({ id: 'Dnew', updated: true });
     expect(b.calls[1]![0]).toBe('drafts.update');
     expect(b.calls[1]![1]).toMatchObject({ draft_id: 'Dold', client_last_updated_ts: '1700000000.5000000' });
+  });
+
+  it('drafts a reply linked without thread_ts in its thread, not under the reply', async () => {
+    const reply = { ...link, ts: '1797239596.844909', threadTs: undefined };
+    const slack = (messages: unknown[]) => ({ call: async () => ({ ok: true, messages }) }) as unknown as SlackClient;
+    expect((await withThreadParent(slack([{ ts: reply.ts, thread_ts: '1797233070.306699' }]), reply)).threadTs).toBe('1797233070.306699');
+    expect((await withThreadParent(slack([{ ts: reply.ts }]), reply)).threadTs).toBeUndefined(); // a channel message: its own thread
+    expect((await withThreadParent(slack([{ ts: reply.ts, thread_ts: reply.ts }]), reply)).threadTs).toBeUndefined(); // a thread parent
   });
 
   it('only ever calls drafts methods', async () => {

@@ -74,13 +74,25 @@ async function resolveLink(slack: SlackClient, url: string): Promise<SlackLink> 
   return parseSlackFileUrl(url) ? slack.resolveLink(url) : parseSlackUrl(url);
 }
 
+/**
+ * A link to a reply without ?thread_ts= names the reply, not its thread: a draft with the reply as
+ * thread_ts lands in a thread of its own under that reply (2026-12-14). Reads the message
+ * (conversations.replies, read-only) and returns the link with the real parent.
+ */
+export async function withThreadParent(slack: Pick<SlackClient, 'call'>, link: SlackLink): Promise<SlackLink> {
+  if (link.threadTs) return link;
+  const page = await slack.call<{ messages?: Array<{ ts?: string; thread_ts?: string }> }>('conversations.replies', { channel: link.channel, ts: link.ts, limit: '1' });
+  const parent = page.messages?.[0]?.thread_ts;
+  return parent && parent !== link.ts ? { ...link, threadTs: parent } : link;
+}
+
 export async function runSlackDraft(url: string, text: string | undefined, opts: SlackDraftOptions, client?: SlackClient): Promise<void> {
   const auth = client ? undefined : await loadSlackAuth();
   if (auth && !auth.token.startsWith('xoxc-')) {
     throw new Error('Slack drafts need the browser token (xoxc- + d cookie): `jirallm slack:auth` with that token. Use `jirallm slack:copy` meanwhile.');
   }
   const slack = client ?? new SlackClient(auth!);
-  const link = await resolveLink(slack, url);
+  const link = await withThreadParent(slack, await resolveLink(slack, url));
   const dest = draftDestination(link, opts.topLevel);
   const drafts = new SlackDrafts(slack);
   const where = dest.thread_ts ? `reply in the thread ${slackMessageUrl({ ...link, ts: dest.thread_ts, threadTs: undefined })}` : `message in the conversation ${link.channel}`;
