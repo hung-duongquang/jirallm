@@ -35,6 +35,8 @@ describe('stop hook: a session waiting on the user', () => {
   it('records nothing for an answer that asks nothing', () => {
     expect(run('Pushed and replied to Trang.', 'push it')).toBeUndefined();
     expect(run('Fixed.\n\nNext time, ask *"which session has this?"* with a link, or run `jirallm who x?`.', 'fix it')).toBeUndefined();
+    // Another session's request, quoted, and a `! command` only mentioned: not asking.
+    expect(run('It said: "If you run `! ./keyhub-login.ps1` (profile zd-test), I\'ll check the pods". Run that command in that session and it goes on.\n\nAny `! command` now counts as asking you.', 'why no notice')).toBeUndefined();
     // Someone else's question, reported: not one to the user.
     expect(run('Phuong asked about the second point in the ZOD-4385 thread: has the care program always been sent along to the bundle overview?', '<task-notification>x</task-notification>')).toBeUndefined();
   });

@@ -85,13 +85,16 @@ export function questionOf(reply) {
   // I'll check the pods." (2026-12-14: no question mark, so no notice, and the user did not know it waited).
   // A `! command` for the user to type stands in as RUNCMD<n> (its "!" and dots would split the sentence).
   const commands = [];
+  // Quoted text is someone else's words: a reply quoting another session's "If you run `! …`" is not
+  // asking (2026-12-14, a false alarm in the session that fixed this very check).
   const all = text
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
     .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
     .replace(/`[^`]*`/g, ' ')
     .replace(/\s+/g, ' ');
-  const request = /[^.!?\n]*(?:\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in))\b|RUNCMD\d)[^.!?\n]*/gi;
-  const found = all.match(request);
+  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in))\b[^.!?\n]*/gi;
+  const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r));
   return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }
 
