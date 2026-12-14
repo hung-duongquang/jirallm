@@ -25,6 +25,8 @@ describe('stop hook: a session waiting on the user', () => {
   it('records the question its answer ends on', () => {
     expect(run('CI is green.\n\nThe F2 fix is ready. Shall I commit, push and open the PR?', '<task-notification>x</task-notification>')).toBe('Shall I commit, push and open the PR?');
     expect(run('Done. Still waiting for your go on the reproduction test.', 'go on')).toBe('Still waiting for your go on the reproduction test');
+    expect(run("The sign-in page is open in the Chrome tab. Please sign in there with your Gmail and tell me when you're in.\n\nOnce you're in, I'll upload your CV.", 'yes'))
+      .toBe("Please sign in there with your Gmail and tell me when you're in");
   });
 
   it('records nothing for an answer that asks nothing', () => {
