@@ -1410,6 +1410,7 @@ const keep = (s) => !s.triage || s.triage.verdict === 'act' || s.triage.verdict 
  */
 let workItems = [];
 function resumeWorkButton() {
+  if (workItems === null) return '<button id="resumeWork" disabled title="This jirallm ui was started before the upgrade: stop it (Ctrl+C in its terminal) and run jirallm ui again">Get back to work: restart jirallm ui</button>';
   if (!workItems.length) return '<button id="resumeWork" disabled title="No closed session has anything to act on now; auto-reopen brings one back when news for it needs action">Get back to work (0)</button>';
   const lines = workItems.map((w, i) => `${i + 1}. ${w.title}\n    ${w.why.join('\n    ')}`).join('\n');
   return `<button class="primary" id="resumeWork" title="Opens these, best first (the ones with news start on it by themselves):&#10;${esc(lines)}">Get back to work (${workItems.length})</button>`;
@@ -1441,7 +1442,8 @@ async function refreshSessions() {
       .sort((a, b) => Number(!!(b.s.asks && b.s.running)) - Number(!!(a.s.asks && a.s.running)) || (a.s.asks && b.s.asks ? a.s.asks.at.localeCompare(b.s.asks.at) : a.i - b.i))
       .map((x) => x.s);
     slackTags = await api('/api/slack-tags?dir=' + encodeURIComponent(outDir())).catch(() => []);
-    workItems = await api('/api/sessions/work?dir=' + encodeURIComponent(outDir())).catch(() => []);
+    // A `jirallm ui` started before an upgrade serves the new page from an old server: say so instead of a silent 0.
+    workItems = await api('/api/sessions/work?dir=' + encodeURIComponent(outDir())).catch((e) => (/not found/i.test(e.message) ? null : []));
     const unread = list.reduce((n, s) => n + s.deliveries.filter((d) => !d.read).length, 0) + slackTags.filter((t) => !t.handledAt).length;
     $('sessionsBadge').textContent = unread ? String(unread) : '';
     // Claude sessions blocked on a question to the user: a bar at the very top, on every view.
