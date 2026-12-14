@@ -27,6 +27,9 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run('Done. Still waiting for your go on the reproduction test.', 'go on')).toBe('Still waiting for your go on the reproduction test');
     expect(run("The sign-in page is open in the Chrome tab. Please sign in there with your Gmail and tell me when you're in.\n\nOnce you're in, I'll upload your CV.", 'yes'))
       .toBe("Please sign in there with your Gmail and tell me when you're in");
+    // A request followed by a summary, with the command to run as a `! …` snippet.
+    expect(run("The build passed, but the AWS login expired.\n\nIf you run `! ./keyhub-login.ps1` (profile zd-test), I'll check the pods.\n\nStill around:\n- the worktree C:\\w\\wt-1;\n\nI'll leave both until the PR is merged.", 'deploy'))
+      .toBe("If you run ! ./keyhub-login.ps1 (profile zd-test), I'll check the pods");
   });
 
   it('records nothing for an answer that asks nothing', () => {

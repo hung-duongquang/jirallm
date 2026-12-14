@@ -78,10 +78,21 @@ export function questionOf(reply) {
   // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
   const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
-  // Also a request the user has to act on before Claude can go on: "Please sign in there … and tell me
-  // when you're in." (2026-12-14: no question mark, so no notice, and the user did not know it waited).
-  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply))\b[^.!\n]*/i.exec(tail);
-  return waits ? waits[0].trim() : '';
+  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);
+  if (waits) return waits[0].trim();
+  // A request the user has to act on before Claude can go on, anywhere in the reply (a summary often
+  // follows it): "Please sign in there … and tell me when you're in.", "If you run `! ./keyhub-login.ps1`,
+  // I'll check the pods." (2026-12-14: no question mark, so no notice, and the user did not know it waited).
+  // A `! command` for the user to type stands in as RUNCMD<n> (its "!" and dots would split the sentence).
+  const commands = [];
+  const all = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/\s+/g, ' ');
+  const request = /[^.!?\n]*(?:\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in))\b|RUNCMD\d)[^.!?\n]*/gi;
+  const found = all.match(request);
+  return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }
 
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
