@@ -1,0 +1,58 @@
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { stampOf } from './closedSessions.js';
+import type { SessionOverview } from './sessions.js';
+import { workQueue } from './smartResume.js';
+
+const NOW = Date.parse('2026-12-14T08:00:00Z');
+
+function session(id: string, keys: string[], extra: Partial<SessionOverview> = {}): SessionOverview {
+  return {
+    id, title: `T ${id}`, keys, monitor: false, live: false, running: false, reopen: true, lastOpen: false, maybeRunning: false,
+    lastActivity: '2026-12-11T10:00:00Z', waiting: 1, deliveries: [], triage: { verdict: 'act', why: '' }, ...extra,
+  };
+}
+
+function workspace() {
+  const outputDir = path.join(mkdtempSync(path.join(tmpdir(), 'smart-')), 'jira-export');
+  mkdirSync(outputDir, { recursive: true });
+  writeFileSync(path.join(outputDir, '.prs.json'), JSON.stringify({ meta: { repo: 'o/r' }, prs: {
+    7: { key: 'ZOD-7', state: 'OPEN', failed: ['Build'] },
+    9: { key: 'ZOD-9', state: 'MERGED' },
+  } }));
+  const log = (ms: number, lines: string[]) =>
+    appendFileSync(path.join(outputDir, 'CHANGES.md'), `\n## ${stampOf(ms)}\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`);
+  return { outputDir, log };
+}
+
+describe('smart resume (get back to work)', () => {
+  it('ranks a question first, then failed CI, then news that needs action; drops merges, old news and duplicates', () => {
+    const w = workspace();
+    w.log(NOW - 3600_000, ['ZOD-3: 2 new comments (Trang)', 'ZOD-4: status: Test → Resolved', 'PR #9 (ZOD-9): author pushed (head now abc)', 'PR #5 (ZOD-5): merged']);
+    w.log(NOW - 10 * 24 * 3600_000, ['ZOD-6: 1 new comment (old)']);
+    const q = workQueue(w.outputDir, [
+      session('news', ['ZOD-3']),
+      session('ci', ['ZOD-7']),
+      session('ci-twin', ['ZOD-7']),
+      session('asks', ['ZOD-8'], { asks: { at: '', text: 'Shall I push?' } }),
+      session('status-only', ['ZOD-4']),
+      session('merged-pr', ['ZOD-9']),
+      session('merge-news', ['ZOD-5']),
+      session('old-news', ['ZOD-6']),
+      session('running', ['ZOD-3'], { running: true }),
+      session('done', ['ZOD-3'], { triage: { verdict: 'done', why: '' } }),
+    ], 4, NOW);
+    expect(q.map((x) => x.id)).toEqual(['asks', 'ci', 'news']);
+    expect(q[1].why[0]).toBe('PR #7 (ZOD-7): CI failed');
+    expect(q.every((x) => x.wake)).toBe(true);
+  });
+
+  it('adds work in progress last, without the news prompt, and stops at the limit', () => {
+    const w = workspace();
+    const q = workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: { verdict: 'working', why: 'ZOD-1 In Progress' } }), session('ci', ['ZOD-7'])], 4, NOW);
+    expect(q.map((x) => [x.id, x.wake])).toEqual([['ci', true], ['wip', false]]);
+    expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { triage: { verdict: 'working', why: '' } }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
+  });
+});

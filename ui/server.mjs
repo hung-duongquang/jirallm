@@ -531,6 +531,31 @@ async function handle(req, res) {
         sendJson(res, 200, { ok: true, removed, ...(tasks.error && { warning: tasks.error }) });
         return;
       }
+      case 'GET /api/sessions/work': {
+        // "Get back to work": the few closed sessions worth opening now, ranked (smartResume.ts).
+        const outputDir = resolveOutputDir(url.searchParams.get('dir'));
+        sendJson(res, 200, lib.workQueue(outputDir, lib.claudeSessions(outputDir)));
+        return;
+      }
+      case 'POST /api/sessions/work': {
+        // Opens them, best first, spaced out; a session opened for news starts with a prompt to handle it.
+        const body = await readJsonBody(req);
+        const outputDir = resolveOutputDir(body.dir);
+        const due = lib.workQueue(outputDir, lib.claudeSessions(outputDir));
+        due.forEach((w, i) =>
+          setTimeout(() => {
+            try {
+              if (lib.isRunning(w.id)) return;
+              if (w.wake) lib.markWake(w.id);
+              lib.openInTerminal(w.id, w.title || w.id.slice(0, 8));
+            } catch {
+              // One session failing does not stop the others.
+            }
+          }, i * 1500)
+        );
+        sendJson(res, 200, { ok: true, opened: due.length });
+        return;
+      }
       case 'POST /api/sessions/resume-all': {
         // The sessions open at the last shutdown (VS Code closed, a reboot), oldest first, spaced out so VS
         // Code takes the links in order. Those active since this boot (they may still be open) only with includeMaybe.

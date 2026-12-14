@@ -84,4 +84,6 @@ export { claudeSessions, removeSession } from './cli/commands/sessions.js';
 export { forget, isRunning, markOpen, openInTerminal, refreshVsCodeTasks } from './cli/commands/resume.js';
 export { markTag, openHandleTerminal, readTags, type SlackTag } from './cli/commands/slackTags.js';
 export { tagHandlers, type TagHandler } from './cli/commands/who.js';
+export { workQueue, SMART_MAX, type WorkItem } from './cli/commands/smartResume.js';
+export { markWake } from './cli/commands/autoReopen.js';
 export type { SessionOverview, SessionDelivery } from './cli/commands/sessions.js';

@@ -1,0 +1,78 @@
+/**
+ * "Get back to work": the few closed sessions worth opening now, ranked, so the user does not have to pick.
+ * With auto-close on, "Resume last open" is often empty after a weekend (everything was closed before the
+ * shutdown), while every session with any unseen change looks like it "needs you" (2026-12-14).
+ * Ranked by what needs doing: a question waiting for the user, then a PR of its tickets with failed CI,
+ * review threads waiting or changes requested, then unseen news that needs action (not merges or
+ * approvals), then work that was in progress. Two sessions on the same PR or news: only the higher one.
+ * At most SMART_MAX; the rest is left for auto-reopen and the sessions' own Resume.
+ */
+import { ACTIONABLE } from './autoReopen.js';
+import { stampOf } from './closedSessions.js';
+import { sessionPrs } from './sessionTriage.js';
+import type { SessionOverview } from './sessions.js';
+import { waitingLines } from './watch.js';
+
+export const SMART_MAX = 4;
+/** Unseen news older than this is not why to open a session now. */
+const NEWS_DAYS = 7;
+
+export type WorkItem = { id: string; title: string; score: number; why: string[]; wake: boolean };
+
+const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const tidy = (line: string) => line.replace(/ — jirallm [^—]+$/, '');
+
+/** The closed sessions to open to get back to work, best first. */
+export function workQueue(outputDir: string, sessions: SessionOverview[], max = SMART_MAX, now = Date.now()): WorkItem[] {
+  const since = stampOf(now - NEWS_DAYS * 24 * 3600_000);
+  const ranked: (WorkItem & { claims: string[]; at: string })[] = [];
+  for (const s of sessions) {
+    if (s.running || (s.triage && s.triage.verdict !== 'act' && s.triage.verdict !== 'working')) continue;
+    let score = 0;
+    const why: string[] = [];
+    const claims: string[] = [];
+    if (s.asks) {
+      score += 100;
+      why.push(`asks you: ${short(s.asks.text)}`);
+    }
+    const prs = sessionPrs(outputDir, s.keys);
+    // News about a PR that has merged or closed since is history.
+    const closed = prs.filter((p) => p.state && p.state !== 'OPEN').map((p) => new RegExp(`PR #${p.number}\\b`));
+    for (const p of prs) {
+      if (p.state && p.state !== 'OPEN') continue;
+      const label = `PR #${p.number}${p.key ? ` (${p.key})` : ''}`;
+      const needs = [
+        !p.reviewing && p.failed?.length ? 'CI failed' : '',
+        p.awaiting ? `${p.awaiting} review thread(s) waiting for your reply` : '',
+        !p.reviewing && Object.values(p.reviews ?? {}).some((r) => r.startsWith('CHANGES_REQUESTED')) ? 'changes requested' : '',
+      ].filter(Boolean);
+      if (!needs.length) continue;
+      score += 50;
+      why.push(`${label}: ${needs.join(', ')}`);
+      claims.push(`pr:${p.number}`);
+    }
+    const news = [...new Set(waitingLines(outputDir, s.id, s.keys, since).filter((l) => ACTIONABLE.test(l) && !closed.some((c) => c.test(l))).map(tidy))];
+    if (news.length) {
+      score += 30 + Math.min(news.length, 5);
+      why.push(...news.slice(0, 2).map((l) => short(l)));
+      claims.push(...news.map((l) => `news:${l}`));
+    }
+    const wake = score > 0;
+    if (!score && s.triage?.verdict === 'working') {
+      score = 10;
+      why.push(`in progress: ${short(s.triage.why)}`);
+    }
+    if (score) ranked.push({ id: s.id, title: s.title || s.keys.slice(0, 3).join(', '), score, why, wake, claims, at: s.lastActivity });
+  }
+  ranked.sort((a, b) => b.score - a.score || b.at.localeCompare(a.at));
+  const claimed = new Set<string>();
+  const out: WorkItem[] = [];
+  for (const r of ranked) {
+    // Everything this session would act on is already another (higher) session's: opening it doubles the work.
+    if (r.claims.length && r.claims.every((c) => claimed.has(c)) && r.score < 100) continue;
+    r.claims.forEach((c) => claimed.add(c));
+    out.push({ id: r.id, title: r.title, score: r.score, why: r.why, wake: r.wake });
+    if (out.length >= max) break;
+  }
+  return out;
+}

@@ -35,6 +35,11 @@ export const WAKE_PROMPT =
 
 const wakeFile = (sessionsDir: string, id: string) => path.join(sessionsDir, `${id}.wake`);
 
+/** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT. */
+export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): void {
+  writeFileSync(wakeFile(sessionsDir, id), new Date(now).toISOString());
+}
+
 /** For `jirallm resume`: whether this session was reopened by --auto-reopen (the marker is taken once). */
 export function takeWake(id: string, sessionsDir: string, now = Date.now()): boolean {
   const f = wakeFile(sessionsDir, id);
@@ -85,7 +90,7 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
   const open = opts.open ?? defaultOpen();
   const lines: string[] = [];
   for (const { news: n, lines: why } of due) {
-    writeFileSync(wakeFile(sessionsDir, n.id), new Date(now).toISOString());
+    markWake(n.id, sessionsDir, now);
     open(n.id, n.cwd, n.title);
     opened[n.id] = why.join('\n');
     lines.push(`reopening "${n.title}" (#${n.id.slice(0, 4)}): ${why.slice(0, 2).join('; ')}`);
