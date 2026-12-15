@@ -72,13 +72,14 @@ export function questionOf(reply) {
     .split(/\n\s*\n/)
     .slice(-2)
     .join(' ')
-    .replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”|\*"[^"\n]*"\*/g, ' ')
+    // A one-word quote ("go", "yes") is the word to answer with, not quoted speech: it stays.
+    .replace(/```[\s\S]*?```|`[^`]*`|\*"[^"\n]*"\*|"[^"\n]*\s[^"\n]*"|“[^”\n]*\s[^”\n]*”/g, ' ')
     .replace(/\s+/g, ' ');
   // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
   // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
   const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
-  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call)\b[^.!\n]*/i.exec(tail);
+  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go)\b[^.!\n]*/i.exec(tail);
   if (waits) return waits[0].trim();
   // A request the user has to act on before Claude can go on, anywhere in the reply (a summary often
   // follows it): "Please sign in there … and tell me when you're in.", "If you run `! ./keyhub-login.ps1`,

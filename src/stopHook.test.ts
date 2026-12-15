@@ -30,10 +30,13 @@ describe('stop hook: a session waiting on the user', () => {
     // A request followed by a summary, with the command to run as a `! …` snippet.
     expect(run("The build passed, but the AWS login expired.\n\nIf you run `! ./keyhub-login.ps1` (profile zd-test), I'll check the pods.\n\nStill around:\n- the worktree C:\\w\\wt-1;\n\nI'll leave both until the PR is merged.", 'deploy'))
       .toBe("If you run ! ./keyhub-login.ps1 (profile zd-test), I'll check the pods");
+    expect(run('The plan:\n\n1. demo repo\n2. the others\n\nSay "go" and I\'ll start on the demo repo, then the others in that order.', 'plan it'))
+      .toContain('Say "go" and I\'ll start on the demo repo, then the others in that order');
   });
 
   it('records nothing for an answer that asks nothing', () => {
     expect(run('Pushed and replied to Trang.', 'push it')).toBeUndefined();
+    expect(run("I'd say yes, it is correct: only three had news.", 'is it right')).toBeUndefined();
     expect(run('Fixed.\n\nNext time, ask *"which session has this?"* with a link, or run `jirallm who x?`.', 'fix it')).toBeUndefined();
     // Another session's request, quoted, and a `! command` only mentioned: not asking.
     expect(run('It said: "If you run `! ./keyhub-login.ps1` (profile zd-test), I\'ll check the pods". Run that command in that session and it goes on.\n\nAny `! command` now counts as asking you.', 'why no notice')).toBeUndefined();
