@@ -49,11 +49,13 @@ describe('smart resume (get back to work)', () => {
     expect(q.every((x) => x.wake)).toBe(true);
   });
 
-  it('adds work in progress last, without the news prompt, and stops at the limit', () => {
+  it('adds a session cut off mid-turn last, without the news prompt, and stops at the limit; in progress alone is not enough', () => {
     const w = workspace();
-    const q = workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: { verdict: 'working', why: 'ZOD-1 In Progress' } }), session('ci', ['ZOD-7'])], 4, NOW);
+    const working = { verdict: 'working', why: 'ZOD-1 In Progress' } as const;
+    const q = workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }), session('old-cut', ['ZOD-3'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3 * 86_400_000).toISOString() }), session('idle-wip', ['ZOD-2'], { waiting: 0, triage: working }), session('ci', ['ZOD-7'])], 4, NOW);
     expect(q.map((x) => [x.id, x.wake])).toEqual([['ci', true], ['wip', false]]);
-    expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { triage: { verdict: 'working', why: '' } }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
+    expect(q[1].why[0]).toBe('cut off mid-turn: ZOD-1 In Progress');
+    expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
   });
 
   it('brings a pinned project back for its open to-do, after ticket work, whatever its triage says', () => {

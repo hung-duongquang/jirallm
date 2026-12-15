@@ -1418,7 +1418,7 @@ function verdictPill(s) {
 const keep = (s) => !!s.project || !s.triage || s.triage.verdict === 'act' || s.triage.verdict === 'working';
 /**
  * "Get back to work (N)": jirallm picks the few closed sessions worth opening now (smartResume.ts: a question
- * for you, a PR with failed CI or review threads, news that needs action, work in progress), ranked, at most 4.
+ * for you, a PR with failed CI or review threads, news that needs action, a session cut off mid-turn), ranked, at most 8.
  * Merges, approvals and old news do not count; two sessions on the same PR open once.
  */
 let workItems = [];

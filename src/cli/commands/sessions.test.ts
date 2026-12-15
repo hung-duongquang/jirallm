@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { claudeSessions, markShared, removeSession, shownTitle, type SessionOverview } from './sessions.js';
+import { claudeSessions, endsMidTurn, markShared, removeSession, shownTitle, type SessionOverview } from './sessions.js';
 import { changesReport, tagDelivery } from './watch.js';
 
 describe('shownTitle', () => {
@@ -14,6 +14,27 @@ describe('shownTitle', () => {
     writeFileSync(file, [ai('ZOD-4455 work'), JSON.stringify({ type: 'custom-title', customTitle: '2 PR viplive · group DM' }), ai('Later AI')].join('\n'));
     expect(shownTitle(file)).toBe('2 PR viplive · group DM');
     expect(shownTitle(path.join(tmpdir(), 'missing-transcript.jsonl'))).toBe('');
+  });
+});
+
+describe('endsMidTurn', () => {
+  const file = (...entries: object[]) => {
+    const f = path.join(mkdtempSync(path.join(tmpdir(), 'midturn-')), 't.jsonl');
+    writeFileSync(f, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    return f;
+  };
+  const prompt = { type: 'user', message: { content: 'fix it' } };
+  const work = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: {} }] } };
+  const result = { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } };
+  const end = { type: 'system', subtype: 'turn_duration' };
+  it('is true when a reboot cut a turn off, false once the turn ended', () => {
+    expect(endsMidTurn(file(prompt, work, result))).toBe(true);
+    expect(endsMidTurn(file(prompt))).toBe(true);
+    expect(endsMidTurn(file(prompt, work, result, end))).toBe(false);
+    expect(endsMidTurn(file(prompt, work, end, { type: 'system', subtype: 'away_summary' }))).toBe(false);
+    expect(endsMidTurn(file(prompt, end, { type: 'user', message: { content: '<command-name>/exit</command-name>' } }))).toBe(false);
+    expect(endsMidTurn(file(prompt, work, { type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } }))).toBe(false);
+    expect(endsMidTurn(path.join(tmpdir(), 'no-such-transcript.jsonl'))).toBe(false);
   });
 });
 

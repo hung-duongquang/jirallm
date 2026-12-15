@@ -35,6 +35,8 @@ export type SessionOverview = {
   asks?: { at: string; text: string };
   /** A long-running project the user pinned (`jirallm pin`): never auto-closed, resumed for its open to-dos. */
   project?: boolean;
+  /** Not running, and its transcript ends inside a turn (endsMidTurn): cut off while it worked. */
+  midTurn?: boolean;
   deliveries: SessionDelivery[];
   /** Whether it is worth having open, and why (sessionTriage). */
   triage: Triage;
@@ -135,6 +137,50 @@ export function shownTitle(transcript: string, maxBytes = 512 * 1024): string {
   }
   const one = (custom || ai).replace(/\s+/g, ' ').trim();
   return one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE - 1)}…` : one;
+}
+
+/**
+ * Whether the transcript ends inside a turn: a prompt or Claude's work with no turn end after it (Claude
+ * Code writes `turn_duration` / `stop_hook_summary` when a turn ends). That is a session a reboot or a
+ * closed window cut off while it worked; a session that finished its turn waits for news, not for this.
+ */
+export function endsMidTurn(transcript: string, maxBytes = 256 * 1024): boolean {
+  let text: string;
+  try {
+    const fd = openSync(transcript, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, maxBytes);
+      const buf = Buffer.alloc(len);
+      text = buf.subarray(0, readSync(fd, buf, 0, len, size - len)).toString('utf-8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!/"type":"(?:user|assistant|system)"/.test(line)) continue;
+    let e: { type?: string; subtype?: string; isMeta?: boolean; message?: { content?: unknown } };
+    try {
+      e = JSON.parse(line) as typeof e;
+    } catch {
+      continue; // A cut first line.
+    }
+    if (e.type === 'system') {
+      if (e.subtype === 'turn_duration' || e.subtype === 'stop_hook_summary') return false;
+      continue; // Away summaries, notices: written between turns.
+    }
+    if (e.isMeta) continue;
+    const c = e.message?.content;
+    const textOf = typeof c === 'string' ? c : Array.isArray(c) ? ((c as { type?: string; text?: string }[]).find((p) => p.type === 'text')?.text ?? '') : '';
+    // A local command (/exit, /rename) or an interrupt by the user (Esc) is not Claude at work.
+    if (e.type === 'user' && /^\s*(?:<command-name>|<local-command|\[Request interrupted by user)/.test(textOf)) return false;
+    return true;
+  }
+  return false;
 }
 
 /** The question a session waits on the user for (`<id>.asks`, written by the Stop hook), if any. */
@@ -242,6 +288,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       ...(ack && { readAt: ack.at }),
       ...(asksOf(id, sessionsDir) && { asks: asksOf(id, sessionsDir) }),
       ...(pinned && { project: true }),
+      ...(!running && transcript && endsMidTurn(transcript) && { midTurn: true }),
       deliveries: log
         .slice(-30)
         .reverse()

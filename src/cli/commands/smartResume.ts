@@ -13,7 +13,8 @@ import { sessionPrs } from './sessionTriage.js';
 import type { SessionOverview } from './sessions.js';
 import { waitingLines } from './watch.js';
 
-export const SMART_MAX = 4;
+export const SMART_MAX = 8;
+const MID_TURN_DAY_MS = 24 * 3600_000;
 /** Unseen news older than this is not why to open a session now. */
 const NEWS_DAYS = 7;
 
@@ -65,9 +66,13 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
       claims.push(...news.map((l) => `news:${l}`));
     }
     const wake = score > 0;
-    if (!score && s.triage?.verdict === 'working') {
+    // Without a reason above, only a session cut off while it worked (a reboot mid-turn). One that finished its
+    // turn comes back for news, a question or its PR; 'in progress' alone (an open ticket, a recent prompt)
+    // reopened 12 sessions after a reboot, one of which needed the user (2026-12-15).
+    // A turn cut off days ago was given up: only one from the last day counts.
+    if (!score && s.midTurn && now - Date.parse(s.lastActivity) < MID_TURN_DAY_MS) {
       score = 10;
-      why.push(`in progress: ${short(s.triage.why)}`);
+      why.push(`cut off mid-turn${s.triage ? `: ${short(s.triage.why)}` : ''}`);
     }
     if (score) ranked.push({ id: s.id, title: s.title || s.keys.slice(0, 3).join(', '), score, why, wake, claims, at: s.lastActivity });
   }
