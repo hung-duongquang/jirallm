@@ -7,7 +7,7 @@ import { ConfluenceClient, exportConfluencePage } from '../../lib/confluence.js'
 import { JiraExporter } from '../../lib/exporter.js';
 import { writeFileAtomic } from '../../lib/safePath.js';
 import { JiraClient, jiraMillis, latestCommentUpdate, type JqlIssue } from '../../lib/jiraClient.js';
-import { exportSlackThread, hasSlackToken, lastEditOf, loadSlackAuth, parseSlackUrl, reactionEmoji, reactionKeys, SlackClient, threadFrontmatter, type SlackMessage } from '../../lib/slack.js';
+import { exportSlackThread, hasSlackToken, isDirectMessage, lastEditOf, loadSlackAuth, parseSlackUrl, reactionEmoji, reactionKeys, SlackClient, threadFrontmatter, type SlackMessage } from '../../lib/slack.js';
 import { isRunning } from './resume.js';
 import { runChanges as actionRunChanges } from './runWatch.js';
 import { involvedPrChanges } from './involvedPrs.js';
@@ -582,7 +582,7 @@ export async function slackChanges(
     const count = Number(fm.messages);
     return [{
       dir: d.name, file, threadTs: `${ts[1]}.${ts[2]}`, url: fm.url, lastTs: fm.lastTs, lastEditTs: fm.lastEditTs, reactions: fm.reactions,
-      count: count > 0 ? count : undefined, lastReplyAt: Date.parse(fm.lastReplyAt ?? '') || 0,
+      count: count > 0 ? count : undefined, lastReplyAt: Date.parse(fm.lastReplyAt ?? '') || 0, dm: isDirectMessage(fm.channel),
     }];
   });
   if (threads.length === 0) return [];
@@ -615,12 +615,19 @@ export async function slackChanges(
       const { channel } = parseSlackUrl(t.url);
       // A thread that fits one page is read whole: Slack counts calls, not messages, so seeing edits and
       // deletions costs no extra call. A longer one only asks for what came after the export.
-      const whole = t.count !== undefined && t.count < SLACK_WHOLE_THREAD_MAX;
-      const page = await slack.call<{ messages?: SlackMessage[] }>('conversations.replies', whole
-        ? { channel, ts: t.threadTs, limit: '200' }
-        : { channel, ts: t.threadTs, oldest: t.lastTs, inclusive: 'false', limit: '50' });
+      // A 1:1 DM goes on as new messages, not thread replies (the export reads them as replies): its history
+      // after the followed message; new replies in the followed message's own thread count as one.
+      const whole = !t.dm && t.count !== undefined && t.count < SLACK_WHOLE_THREAD_MAX;
+      const page = t.dm
+        ? await slack.call<{ messages?: SlackMessage[] }>('conversations.history', { channel, oldest: t.threadTs, inclusive: 'true', limit: '200' })
+        : await slack.call<{ messages?: SlackMessage[] }>('conversations.replies', whole
+          ? { channel, ts: t.threadTs, limit: '200' }
+          : { channel, ts: t.threadTs, oldest: t.lastTs, inclusive: 'false', limit: '50' });
       markChecked(t.dir);
-      const messages = page.messages ?? [];
+      const messages = t.dm
+        ? (page.messages ?? []).filter((m) => !/^(channel|group)_(join|leave)$/.test(m.subtype ?? '') && (Number(m.ts) > Number(t.lastTs) || (m.ts === t.threadTs && Number(m.latest_reply ?? 0) > Number(t.lastTs))))
+          .map((m) => (Number(m.ts) > Number(t.lastTs) ? m : { ...m, ts: m.latest_reply!, user: '' }))
+        : page.messages ?? [];
       const fresh = messages.filter((m) => Number(m.ts) > Number(t.lastTs)).length;
       let edited = 0;
       let deleted = 0;

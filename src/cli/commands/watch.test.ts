@@ -251,6 +251,31 @@ describe('slackChanges', () => {
     expect(changes).toEqual([{ line: 'slack/c1-1793000000000100: would re-export (new replies)', url: 'https://ws.slack.com/archives/C1/p1793000000000100' }]);
   });
 
+  it('in a 1:1 DM, a new message after the followed one is news (not only thread replies)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'slackwatch-'));
+    const now = Date.parse('2026-11-02T10:00:00Z');
+    const file = path.join(dir, 'slack', 'd1-1793000000000100', 'thread.md');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, thread('2026-11-01T10:00:00Z', '1793000500.000100').replace('  title: "T"', '  title: "T"\n  channel: "direct message"').replace('/C1/', '/D1/'));
+    const calls: [string, Record<string, string>][] = [];
+    let history = [
+      { ts: '1793000400.000100', user: 'U2' },
+      // A later message's own thread is not in the export: never news, or it would come back every check.
+      { ts: '1793000300.000100', user: 'U2', latest_reply: '1793000900.000100' },
+      { ts: '1793000000.000100', user: 'U1' },
+    ];
+    const client = {
+      call: async (m: string, params: Record<string, string>) => {
+        calls.push([m, params]);
+        return { ok: true, messages: history };
+      },
+    } as unknown as SlackClient;
+    expect(await slackChanges(dir, true, client, now)).toEqual([]);
+    expect(calls[0]).toEqual(['conversations.history', { channel: 'D1', oldest: '1793000000.000100', inclusive: 'true', limit: '200' }]);
+    history = [{ ts: '1793000700.000100', user: 'U2' }, ...history];
+    expect(await slackChanges(dir, true, client, now + 3600_000)).toEqual([{ line: 'slack/d1-1793000000000100: would re-export (new replies)', url: 'https://ws.slack.com/archives/D1/p1793000000000100' }]);
+  });
+
   it('says once that a deleted thread is gone, then stops checking it', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'slackwatch-'));
     const file = path.join(dir, 'slack', 'c1-1793000000000100', 'thread.md');

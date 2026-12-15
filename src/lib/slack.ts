@@ -130,6 +130,13 @@ export const reactionUsers = (messages: SlackMessage[]) => messages.flatMap((m) 
 /** Channel messages read after a thread: until this long after its last message, at most CHANNEL_MAX. */
 export const CHANNEL_WINDOW_HOURS = 12;
 export const CHANNEL_MAX = 15;
+/**
+ * A 1:1 direct message has no channel noise: every later message is the conversation going on, so they are
+ * read as replies, the newest DM_MAX, however late (2026-12-15: security's answer in a DM came as a new
+ * message 7 h after the followed one and was never reported; the user's own reply 13 h later was not found).
+ */
+export const DM_MAX = 50;
+export const isDirectMessage = (channelName: string | undefined) => channelName === 'direct message';
 
 export type SlackSearchMatch = {
   ts: string;
@@ -285,7 +292,7 @@ export class SlackClient {
    * first, at most `max`: people often answer in the channel instead of in the thread. Join/leave
    * notices and "also send to channel" copies of this thread's replies are left out.
    */
-  async channelAfter(channel: string, threadTs: string, latest: string, max: number): Promise<SlackMessage[]> {
+  async channelAfter(channel: string, threadTs: string, latest: string, max: number, newest = false): Promise<SlackMessage[]> {
     const out: SlackMessage[] = [];
     let cursor: string | undefined;
     do {
@@ -303,7 +310,7 @@ export class SlackClient {
     return out
       .filter((m) => m.ts !== threadTs && m.thread_ts !== threadTs && !/^(channel|group)_(join|leave)$/.test(m.subtype ?? ''))
       .sort((a, b) => Number(a.ts) - Number(b.ts))
-      .slice(0, max);
+      .slice(newest ? -max : 0, newest ? undefined : max);
   }
 
   /** Messages matching a Slack search query, newest first, up to `max` (search.messages, 100 per page). */
@@ -659,11 +666,15 @@ export async function loadSlackThread(
   if (!parseSlackFileUrl(url)) parseSlackUrl(url);
   const slack = client ?? new SlackClient(await loadSlackAuth());
   const link = await slack.resolveLink(url);
-  const [messages, channelName] = await Promise.all([slack.thread(link), slack.channelName(link.channel)]);
-  if (messages.length === 0) throw new Error('Slack returned no messages for this link.');
-  const threadTs = messages[0].thread_ts ?? messages[0].ts;
-  const latest = String(Number(messages.at(-1)!.ts) + CHANNEL_WINDOW_HOURS * 3600);
-  const channelMessages = opts.channel === false ? [] : await slack.channelAfter(link.channel, threadTs, latest, CHANNEL_MAX);
+  const [threadMessages, channelName] = await Promise.all([slack.thread(link), slack.channelName(link.channel)]);
+  if (threadMessages.length === 0) throw new Error('Slack returned no messages for this link.');
+  const threadTs = threadMessages[0].thread_ts ?? threadMessages[0].ts;
+  const dm = isDirectMessage(channelName);
+  const latest = dm ? String(Math.ceil(Date.now() / 1000) + 60) : String(Number(threadMessages.at(-1)!.ts) + CHANNEL_WINDOW_HOURS * 3600);
+  const later = opts.channel === false ? [] : await slack.channelAfter(link.channel, threadTs, latest, dm ? DM_MAX : CHANNEL_MAX, dm);
+  // In a DM the later messages are replies: "(new)" marks, lastTs and the watch's checks count them.
+  const messages = dm ? [threadMessages[0]!, ...[...threadMessages.slice(1), ...later].sort((a, b) => Number(a.ts) - Number(b.ts))] : threadMessages;
+  const channelMessages = dm ? [] : later;
   const ids = new Set<string>();
   for (const m of [...messages, ...channelMessages]) {
     if (m.user) ids.add(m.user);

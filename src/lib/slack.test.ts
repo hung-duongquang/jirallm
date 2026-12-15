@@ -219,6 +219,23 @@ describe('channel messages outside the thread', () => {
     expect(md).toMatch(/# In the channel, outside the thread\n[\s\S]*answered in channel[\s\S]*\(own thread, 3 replies\)/);
   });
 
+  it('in a 1:1 DM, reads every later message as a reply, however late', async () => {
+    calls.length = 0;
+    const dmClient = new SlackClient({ token: 'xoxp-1' }, (async (u: string, init: { body: string }) => {
+      if (u.endsWith('conversations.history')) {
+        calls.push(Object.fromEntries(new URLSearchParams(init.body)));
+        return new Response(JSON.stringify({ ok: true, messages: [{ ts: '1000090000.000000', user: 'U2', text: 'answered a day later' }, ...history] }));
+      }
+      if (u.endsWith('conversations.replies')) return new Response(JSON.stringify({ ok: true, messages: [parent, reply] }));
+      if (u.endsWith('conversations.info')) return new Response(JSON.stringify({ ok: true, channel: { is_im: true } }));
+      return new Response(JSON.stringify({ ok: true, user: { real_name: 'Remy' } }));
+    }) as unknown as typeof fetch);
+    const loaded = await loadSlackThread('https://x.slack.com/archives/D1/p1000000000000000', dmClient);
+    expect(Number(calls[0]!.latest)).toBeGreaterThan(1000090000);
+    expect(loaded.channelMessages).toEqual([]);
+    expect(loaded.messages.map((m) => m.text)).toEqual(['question', 'in thread', 'answered in channel', 'other topic', 'answered a day later']);
+  });
+
   it('skips them with channel: false', async () => {
     calls.length = 0;
     const loaded = await loadSlackThread(url, client, { channel: false });
