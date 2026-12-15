@@ -79,7 +79,7 @@ export function questionOf(reply) {
   // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
   const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
-  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go)\b[^.!\n]*/i.exec(tail);
+  const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go|(?:waiting|wait) for you to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge)|(?:you still need|it's up to you|only you can) to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge))\b[^.!\n]*/i.exec(tail);
   if (waits) return waits[0].trim();
   // A request the user has to act on before Claude can go on, anywhere in the reply (a summary often
   // follows it): "Please sign in there … and tell me when you're in.", "If you run `! ./keyhub-login.ps1`,

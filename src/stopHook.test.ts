@@ -32,6 +32,8 @@ describe('stop hook: a session waiting on the user', () => {
       .toBe("If you run ! ./keyhub-login.ps1 (profile zd-test), I'll check the pods");
     expect(run('The plan:\n\n1. demo repo\n2. the others\n\nSay "go" and I\'ll start on the demo repo, then the others in that order.', 'plan it'))
       .toContain('Say "go" and I\'ll start on the demo repo, then the others in that order');
+    expect(run('Done: 4 drafts.\n\nNext, in the order we agreed: the profile text, the article, then 5 more drafts. Your 4 existing Gmail drafts are still waiting for you to press Send, ideally 14:00–16:00 VN time.', 'go'))
+      .toBe('Your 4 existing Gmail drafts are still waiting for you to press Send, ideally 14:00–16:00 VN time');
   });
 
   it('records nothing for an answer that asks nothing', () => {
