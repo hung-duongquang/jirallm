@@ -649,14 +649,20 @@ export async function slackChanges(
         continue;
       }
       const exported = await exportSlackThread(t.url, { outputDir, client: slack });
+      // The export moved the thread's lastTs: from here on the news must be reported whatever fails.
+      // A rate limit on the look-ups below once dropped four replies without a line (2026-12-15).
       const n = fresh ? exported.newReplies || fresh : 0;
       const freshAuthors = messages.filter((m) => Number(m.ts) > Number(t.lastTs)).map((m) => m.user ?? '');
-      const mine = ownRepliesOnly(await slack.selfId(), { freshAuthors, reactions: reacted.length, edited, deleted });
+      const me = await slack.selfId().catch(() => '');
+      const mine = ownRepliesOnly(me, { freshAuthors, reactions: reacted.length, edited, deleted });
+      const reactions = reacted.length
+        ? await reactionsLine(reacted, slack).catch(() => `${reacted.length} new reaction${reacted.length === 1 ? '' : 's'}`)
+        : '';
       const what = [
         n ? `${n} new repl${n === 1 ? 'y' : 'ies'}` : '',
         edited ? `${edited} message${edited === 1 ? '' : 's'} edited` : '',
         deleted ? `${deleted} message${deleted === 1 ? '' : 's'} deleted` : '',
-        reacted.length ? await reactionsLine(reacted, slack) : '',
+        reactions,
       ].filter(Boolean).join(', ');
       // The new replies themselves, so a session need not read the whole thread.md to know what was said.
       const said = n ? newMessagesQuote(readFileSync(t.file, 'utf8')) : '';
