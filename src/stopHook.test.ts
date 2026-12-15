@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** Runs hooks/stop.mjs in a scratch workspace (no real CLI on PATH: the toast call fails quietly). */
-function run(reply: string, opener: string, pending?: string) {
+function run(reply: string, opener: string, pending?: string, pinned = false) {
   const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
   const project = path.join(root, 'project');
   const temp = path.join(root, 'temp');
@@ -13,6 +13,7 @@ function run(reply: string, opener: string, pending?: string) {
   mkdirSync(path.join(project, 'jira-export'), { recursive: true });
   mkdirSync(sessions, { recursive: true });
   if (pending) writeFileSync(path.join(sessions, 's1.asks'), JSON.stringify({ at: '2026-12-11T09:35:03Z', text: pending }));
+  if (pinned) writeFileSync(path.join(sessions, 's1.project'), 'x');
   const transcript = path.join(root, 't.jsonl');
   writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
@@ -22,6 +23,13 @@ function run(reply: string, opener: string, pending?: string) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
+    const reply = 'The simulator is live.\n\n**Next:**\n- Interactive simulators for the duplicate-message article.\n- Vietnamese versions for Viblo.';
+    expect(run(reply, 'next', undefined, true)).toBe('Next: Interactive simulators for the duplicate-message article.');
+    expect(run(reply, 'next')).toBeUndefined();
+    expect(run('Next week I will look at the numbers.', 'next', undefined, true)).toBeUndefined();
+  });
+
   it('records the question its answer ends on', () => {
     expect(run('CI is green.\n\nThe F2 fix is ready. Shall I commit, push and open the PR?', '<task-notification>x</task-notification>')).toBe('Shall I commit, push and open the PR?');
     expect(run('Done. Still waiting for your go on the reproduction test.', 'go on')).toBe('Still waiting for your go on the reproduction test');

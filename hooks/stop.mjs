@@ -99,6 +99,23 @@ export function questionOf(reply) {
   return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }
 
+/**
+ * A pinned project session (`jirallm pin`) works step by step: a turn ending on a "**Next:**" plan waits
+ * for the user's "next", even without a question mark (2026-12-15, the "Claude income strategies"
+ * session's plans went unnoticed). "Next: <first item>", '' when the reply has no such plan.
+ */
+export function nextPlanOf(reply) {
+  const text = String(reply ?? '').replace(/```[\s\S]*?```/g, ' ');
+  // A heading line only ("**Next:**", "## Next steps", "Next: …"), not "Next week I'll …".
+  const head = /^[ \t]*(?:#+[ \t]*)?\*{0,2}(?:next(?: up| steps?)?|up next)(?:\*{0,2}[ \t]*:\*{0,2}|\*{0,2}[ \t]*$)[ \t]*(.*)$/gim;
+  let last;
+  for (let m = head.exec(text); m; m = head.exec(text)) last = m;
+  if (!last) return '';
+  const rest = `${last[1]}\n${text.slice(last.index + last[0].length)}`;
+  const first = rest.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\*\*/g, '').trim()).find(Boolean);
+  return first ? `Next: ${first}` : '';
+}
+
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SESSION_ID = /^[\w-]{1,100}$/;
 
@@ -112,7 +129,7 @@ function noteQuestion() {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
-  const question = questionOf(input.last_assistant_message);
+  const question = questionOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
   // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
   // says itself there is nothing for the user (then the banner and the phone reminder go too).
