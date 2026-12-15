@@ -39,6 +39,30 @@ describe('stop hook: a session waiting on the user', () => {
     expect(existsSync(path.join(sessions, 's1.finished'))).toBe(false);
   });
 
+  it('after a push, reminds to note only an open ticket of the session', () => {
+    const remind = (status: string) => {
+      const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
+      const project = path.join(root, 'project');
+      const temp = path.join(root, 'temp');
+      const sessions = path.join(temp, 'jirallm-sessions');
+      mkdirSync(path.join(project, 'jira-export', 'zod-1'), { recursive: true });
+      writeFileSync(path.join(project, 'jira-export', 'zod-1', 'task.md'), `---\nkey: ZOD-1\nstatus: "${status}"\n---\n`);
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(path.join(sessions, 's1.keys'), 'ZOD-1\n');
+      const transcript = path.join(root, 't.jsonl');
+      writeFileSync(
+        transcript,
+        [{ type: 'user', message: { content: 'release it' } }, { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git push origin main' } }] } }]
+          .map((e) => JSON.stringify(e))
+          .join('\n') + '\n'
+      );
+      const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
+      return spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: 'Released.' }), encoding: 'utf8', timeout: 20000 }).stdout;
+    };
+    expect(remind('In Progress')).toContain('about ZOD-1');
+    expect(remind('Resolved')).toBe('');
+  });
+
   it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
     const reply = 'The simulator is live.\n\n**Next:**\n- Interactive simulators for the duplicate-message article.\n- Vietnamese versions for Viblo.';
     expect(run(reply, 'next', undefined, true)).toBe('Next: Interactive simulators for the duplicate-message article.');

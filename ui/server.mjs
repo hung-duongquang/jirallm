@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -813,9 +813,48 @@ export function startUiServer(options = {}) {
       console.log(`Open the UI at ${hosted} (or the local copy at ${address})`);
       console.log(`Exporting to ${defaultOutputDir} (change it in the page).`);
       if (options.open) openInExplorer(address);
+      restartOnUpgrade(server);
       resolveStart(server);
     });
   });
+}
+
+/** The version in the installed package.json ('' while it is being replaced). */
+function installedVersion() {
+  try {
+    return JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')).version ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The server keeps the library it loaded at start, so after `jirallm upgrade` it served old verdicts and
+ * missed new routes until the user restarted it by hand (2026-12-15: Get back to work kept reopening a
+ * session the new version calls done). Once a new version has been installed (seen twice, 30 s apart, so
+ * the install is finished), it closes and starts again in the same terminal, same port and options.
+ */
+function restartOnUpgrade(server) {
+  const loaded = installedVersion();
+  if (!loaded || process.env.JIRALLM_UI_NO_RESTART) return;
+  let seen = '';
+  const timer = setInterval(() => {
+    const now = installedVersion();
+    if (!now || now === loaded) return void (seen = '');
+    if (seen !== now) return void (seen = now);
+    clearInterval(timer);
+    console.log(`jirallm ${loaded} → ${now} installed: restarting the ui with it…`);
+    server.close(() => {
+      const child = spawn(process.execPath, process.argv.slice(1).filter((a) => a !== '--open'), { stdio: 'inherit', env: process.env });
+      child.on('exit', (code) => process.exit(code ?? 0));
+      child.on('error', (err) => {
+        console.error(`Could not restart the ui: ${err.message}. Run \`jirallm ui\` again.`);
+        process.exit(1);
+      });
+    });
+    server.closeAllConnections?.();
+  }, 30_000);
+  timer.unref();
 }
 
 /** Parses `--port --output-dir --repo --org --allow-origin --open` (env vars as fallbacks). */

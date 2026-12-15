@@ -119,6 +119,16 @@ export function nextPlanOf(reply) {
   return first ? `Next: ${first}` : '';
 }
 
+/** An exported ticket whose status is not finished (resolved, done, closed, released, ready for release). */
+function openTicket(key) {
+  try {
+    const status = /^status:\s*["']?([^"'\r\n]*)/m.exec(readFileSync(path.join(outputDir, key.toLowerCase(), 'task.md'), 'utf8'))?.[1]?.trim() ?? '';
+    return !!status && !/^(?:resolved|done|closed|released|ready for release|cancell?ed)$/i.test(status);
+  } catch {
+    return false;
+  }
+}
+
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SESSION_ID = /^[\w-]{1,100}$/;
 
@@ -207,7 +217,11 @@ try {
   const keysFile = path.join(os.tmpdir(), 'jirallm-sessions', `${id}.keys`);
   const text = `${commands.join('\n')}\n${input.last_assistant_message ?? ''}`;
   let keys = [...new Set(text.match(ISSUE_KEY) ?? [])].filter((k) => existsSync(path.join(outputDir, k.toLowerCase())));
-  if (!keys.length && id && existsSync(keysFile)) keys = readFileSync(keysFile, 'utf8').split('\n').filter(Boolean);
+  // The session's own tickets only stand in while they are exported and not finished: a session that once
+  // worked on a ticket long resolved was asked about it after every unrelated push (2026-12-15, ZOD-2999 in
+  // the jirallm-tooling session).
+  if (!keys.length && id && existsSync(keysFile)) keys = readFileSync(keysFile, 'utf8').split('\n').filter((k) => k && openTicket(k));
+  if (!keys.length) process.exit(0);
   const target = keys.length ? keys.slice(0, 3).join(', ') : 'the ticket';
 
   process.stdout.write(
