@@ -27,7 +27,14 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
   const since = stampOf(now - NEWS_DAYS * 24 * 3600_000);
   const ranked: (WorkItem & { claims: string[]; at: string })[] = [];
   for (const s of sessions) {
-    if (s.running || (s.triage && s.triage.verdict !== 'act' && s.triage.verdict !== 'working')) continue;
+    if (s.running) continue;
+    // A pinned project (`jirallm pin`) has no ticket to act on: it comes back for its open to-do, after
+    // the ticket work (a question or request its last answer left for the user).
+    if (s.project) {
+      if (s.asks) ranked.push({ id: s.id, title: s.title || 'project', score: 20, why: [`project to-do: ${short(s.asks.text)}`], wake: false, claims: [], at: s.lastActivity });
+      continue;
+    }
+    if (s.triage && s.triage.verdict !== 'act' && s.triage.verdict !== 'working') continue;
     let score = 0;
     const why: string[] = [];
     const claims: string[] = [];

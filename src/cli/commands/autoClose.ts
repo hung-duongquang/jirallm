@@ -24,7 +24,7 @@ const STATE = '.watch.auto-close.json';
 export function sessionsToClose(sessions: SessionOverview[], now: number, opts: { doneAfterMs?: number; waitingAfterMs?: number } = {}): { session: SessionOverview; why: string }[] {
   const out: { session: SessionOverview; why: string }[] = [];
   for (const s of sessions) {
-    if (!s.running || s.asks) continue;
+    if (!s.running || s.asks || s.project) continue; // A pinned project stays open while it rests.
     const quiet = now - Date.parse(s.lastActivity);
     const v = s.triage.verdict;
     const after = v === 'done' || v === 'idle' ? (opts.doneAfterMs ?? DONE_AFTER_MS) : v === 'waiting' ? (opts.waitingAfterMs ?? WAITING_AFTER_MS) : Infinity;

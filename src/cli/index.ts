@@ -661,6 +661,21 @@ program
   .addHelpText('after', '\nExamples:\n  $ jirallm follow https://ws.slack.com/archives/C1/p1700000000000001\n  $ jirallm follow "PR #3270" https://github.com/o/r/actions/runs/44\n');
 
 program
+  .command('pin [session]')
+  .description('Pin a Claude Code session as a long-running project (no ticket, worked on over days): watch --auto-close leaves it open, and "Get back to work" resumes it when its last answer left you a to-do, after the ticket work')
+  .option('--off', 'Unpin it')
+  .action(async (session: string | undefined, opts: { off?: boolean }) => {
+    try {
+      const id = session ?? process.env.CLAUDE_CODE_SESSION_ID;
+      if (!id) throw new Error('Which session? Pass its id, or run it inside the session.');
+      const { pinSession } = await import('./commands/sessions.js');
+      console.log(pinSession(id, !opts.off) ? `Pinned ${id} as a project.` : `Unpinned ${id}.`);
+    } catch (err) {
+      exitOnError(err);
+    }
+  });
+
+program
   .command('unfollow [targets...]')
   .description('Stop a Claude Code session following a Slack thread (and the channel below it), a PR or an Actions run: a link pasted only to discuss it, or a topic that moved on. Finished PRs, runs and quiet "below" windows are dropped by watch on its own. Without targets: list what the session follows')
   .option('--session <id>', 'Claude Code session (default: $CLAUDE_CODE_SESSION_ID)')

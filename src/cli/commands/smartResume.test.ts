@@ -55,4 +55,16 @@ describe('smart resume (get back to work)', () => {
     expect(q.map((x) => [x.id, x.wake])).toEqual([['ci', true], ['wip', false]]);
     expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { triage: { verdict: 'working', why: '' } }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
   });
+
+  it('brings a pinned project back for its open to-do, after ticket work, whatever its triage says', () => {
+    const w = workspace();
+    const idle = { verdict: 'idle', why: '' } as const;
+    const q = workQueue(w.outputDir, [
+      session('project', [], { project: true, triage: idle, asks: { at: '', text: 'Your 4 drafts are waiting for you to press Send' } }),
+      session('project-quiet', [], { project: true, triage: idle }),
+      session('ci', ['ZOD-7']),
+    ], 4, NOW);
+    expect(q.map((x) => x.id)).toEqual(['ci', 'project']);
+    expect(q[1].why[0]).toMatch(/^project to-do: Your 4 drafts/);
+  });
 });

@@ -531,6 +531,14 @@ async function handle(req, res) {
         sendJson(res, 200, { ok: true, removed, ...(tasks.error && { warning: tasks.error }) });
         return;
       }
+      case 'POST /api/sessions/pin': {
+        // Pins a long-running project session (or unpins it): auto-close leaves it, Get back to work brings it back for its to-do.
+        const body = await readJsonBody(req);
+        const outputDir = resolveOutputDir(body.dir);
+        const session = knownSession(outputDir, body.id);
+        sendJson(res, 200, { ok: true, project: lib.pinSession(session.id, body.on !== false) });
+        return;
+      }
       case 'GET /api/sessions/work': {
         // "Get back to work": the few closed sessions worth opening now, ranked (smartResume.ts).
         const outputDir = resolveOutputDir(url.searchParams.get('dir'));

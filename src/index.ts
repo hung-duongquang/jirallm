@@ -80,7 +80,7 @@ export { exportSlackThread, parseSlackUrl } from './lib/slack.js';
 export type { ExportedSlackThread } from './lib/slack.js';
 export { exportSharePointPage, parseSharePointPageUrl } from './lib/sharepoint.js';
 export type { ExportedSharePointPage } from './lib/sharepoint.js';
-export { claudeSessions, removeSession } from './cli/commands/sessions.js';
+export { claudeSessions, pinSession, removeSession } from './cli/commands/sessions.js';
 export { forget, isRunning, markOpen, openInTerminal, refreshVsCodeTasks } from './cli/commands/resume.js';
 export { markTag, openHandleTerminal, readTags, type SlackTag } from './cli/commands/slackTags.js';
 export { tagHandlers, type TagHandler } from './cli/commands/who.js';

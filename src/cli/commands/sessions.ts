@@ -33,6 +33,8 @@ export type SessionOverview = {
   readAt?: string;
   /** The question its last answer ended on, until the user writes in it (`<id>.asks`, from the Stop hook). */
   asks?: { at: string; text: string };
+  /** A long-running project the user pinned (`jirallm pin`): never auto-closed, resumed for its open to-dos. */
+  project?: boolean;
   deliveries: SessionDelivery[];
   /** Whether it is worth having open, and why (sessionTriage). */
   triage: Triage;
@@ -145,6 +147,18 @@ export function asksOf(id: string, sessionsDir: string): { at: string; text: str
   }
 }
 
+/** Marks a long-running project session (`jirallm pin`): no ticket, worked on over days. */
+export const projectFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.project`);
+
+/** Pins or unpins a session as a project; returns whether it is pinned now. */
+export function pinSession(id: string, on = true, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): boolean {
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`Not a session id: ${id}`);
+  mkdirSync(sessionsDir, { recursive: true });
+  if (on) writeFileSync(projectFile(id, sessionsDir), new Date().toISOString());
+  else rmSync(projectFile(id, sessionsDir), { force: true });
+  return on;
+}
+
 /** Marks a session deleted from the sessions view; its SessionStart hook removes it on a resume. */
 const hiddenFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.hidden`);
 
@@ -203,7 +217,9 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     const reopen = wrote > 0 && isMarkedOpen(id, sessionsDir);
     const running = isRunning(id, sessionsDir);
     const aliveAt = Number(read(path.join(sessionsDir, `${id}.alive`))) || 0;
-    if (!live && !reopen && (!log.length || last < cutoff)) continue;
+    const pinned = existsSync(projectFile(id, sessionsDir));
+    // A pinned project stays listed however long it rests.
+    if (!live && !reopen && !pinned && (!log.length || last < cutoff)) continue;
     const keys = sessionKeys(id, sessionsDir);
     const ack = readAck(outputDir, id);
     const waiting = pendingCounts(outputDir, id, keys).waiting;
@@ -225,6 +241,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       ...(ack?.reply && { reply: ack.reply }),
       ...(ack && { readAt: ack.at }),
       ...(asksOf(id, sessionsDir) && { asks: asksOf(id, sessionsDir) }),
+      ...(pinned && { project: true }),
       deliveries: log
         .slice(-30)
         .reverse()
