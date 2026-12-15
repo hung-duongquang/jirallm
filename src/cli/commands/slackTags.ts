@@ -36,8 +36,17 @@ export function runningOwners(sessionsDir: string): Map<string, Set<string>> {
 }
 
 /**
+ * The exported thread without the channel messages posted outside it: those can be about anything
+ * (a ZOD-4488 message two minutes later routed a PR merge request to the ZOD-4488 session, 2026-12-15).
+ */
+export function threadOnly(file: string): string {
+  if (!existsSync(file)) return '';
+  return readFileSync(file, 'utf8').split(/^# In the channel, outside the thread/m)[0]!;
+}
+
+/**
  * The one running session a tag belongs to: the ticket keys of the tagging message first, else those
- * of the whole thread, each kept only when a running session works on it. Exactly one session must
+ * of the thread itself (not the channel around it), each kept only when a running session works on it. Exactly one session must
  * own them all; two sessions, or no key (a screenshot only), and the tag stays in the inbox.
  */
 export function ownerOf(texts: string[], owners: Map<string, Set<string>>): { session: string; key: string } | undefined {
@@ -192,7 +201,7 @@ export async function slackTagChanges(
       // a toast still show the tag (like a Slack mention), marked as theirs. Not logged a second time.
       if (opts.dryRun) continue;
       const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
-      const routedTo = followerOf(followers, [m.text ?? '', existsSync(threadFile) ? readFileSync(threadFile, 'utf8') : ''], sessionsDir);
+      const routedTo = followerOf(followers, [m.text ?? '', threadOnly(threadFile)], sessionsDir);
       const tag: SlackTag = { dir, url: m.permalink, from, where, text, ts: m.ts, routedTo, handledAt: new Date(now).toISOString() };
       state.tags = [tag, ...state.tags.filter((t) => t.dir !== dir)];
       changes.push({ line: `${item}: ${from} tagged you in ${where}: "${text}" → the session following it has it`, url: m.permalink, tag, quiet: true });
@@ -212,7 +221,7 @@ export async function slackTagChanges(
     // The session that already works on the ticket takes it: it follows the thread from now, so this
     // line (and every later reply) reaches it. Anything less certain stays in the inbox.
     const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
-    const owner = ownerOf([m.text ?? '', existsSync(threadFile) ? readFileSync(threadFile, 'utf8') : ''], runningOwners(sessionsDir));
+    const owner = ownerOf([m.text ?? '', threadOnly(threadFile)], runningOwners(sessionsDir));
     // A thread a session was opened on stays that session's (a new tag in it opens no second one).
     const openedAt = state.tags.find((t) => t.dir === dir)?.openedAt;
     if (openedAt) {

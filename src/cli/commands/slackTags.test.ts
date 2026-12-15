@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SlackClient, SlackSearchMatch } from '../../lib/slack.js';
 import { toastXml } from './prStatus.js';
 import { jirallmTerminal } from './resume.js';
-import { bumpTagsOnReplies, handlePrompt, markTag, ownerOf, readTags, slackTagChanges } from './slackTags.js';
+import { bumpTagsOnReplies, handlePrompt, markTag, ownerOf, readTags, slackTagChanges, threadOnly } from './slackTags.js';
 
 const ME = 'U0ME';
 const NOW = Date.parse('2026-11-20T02:00:00Z');
@@ -93,6 +93,12 @@ describe('ownerOf', () => {
     expect(ownerOf(['ZOD-1 and ZOD-2'], owners)).toBeUndefined();
     expect(ownerOf(['ZOD-3'], owners)).toBeUndefined();
     expect(ownerOf(['ZOD-99', ''], owners)).toBeUndefined();
+  });
+  it('ignores channel messages exported around the thread', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'tag-')), 'thread.md');
+    writeFileSync(file, '# Slack thread\n\n## Linh\n\npull/3567 merge giùm nha\n\n# In the channel, outside the thread\n\n## Trung\n\nZOD-1 có 1 finding\n');
+    expect(threadOnly(file)).not.toContain('ZOD-1');
+    expect(ownerOf(['pull/3567 merge giùm nha', threadOnly(file)], owners)).toBeUndefined();
   });
 
   it('a new tag in a handled thread brings it back unhandled; dismiss hides it', async () => {
