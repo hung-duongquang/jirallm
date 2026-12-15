@@ -62,6 +62,9 @@ const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i
 /** A reply that says there is nothing for the user: a question still pending from before is settled. */
 export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b/i;
 
+/** A reply that tells the user the session is finished and can be closed. */
+export const FINISHED = /\byou can (?:now |safely )?close (?:this|the) session\b|\b(?:this|the) session (?:can be closed|is (?:safe to close|done))\b|\bsafe to close (?:this|the) session\b/i;
+
 /** The question a reply ends on ("Shall I …?", "… waiting for your go"), '' when it asks nothing. */
 export function questionOf(reply) {
   const text = String(reply ?? '').trim();
@@ -129,7 +132,16 @@ function noteQuestion() {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
-  const question = questionOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
+  // "You can close this session": triage calls it done (not "in progress"), so Get back to work leaves it
+  // out and auto-close closes it; news brings it back. The next answer that does not say so clears it.
+  const finished = path.join(sessionsDir, `${id}.finished`);
+  try {
+    if (FINISHED.test(String(input.last_assistant_message ?? ''))) writeFileSync(finished, new Date().toISOString());
+    else rmSync(finished, { force: true });
+  } catch {
+    // Best effort.
+  }
+  const question =questionOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
   // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
   // says itself there is nothing for the user (then the banner and the phone reminder go too).

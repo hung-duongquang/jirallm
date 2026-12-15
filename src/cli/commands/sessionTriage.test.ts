@@ -39,6 +39,11 @@ describe('triage', () => {
     expect(triage(base({ lastPrompt: NOW - 20 * H })).verdict).toBe('working');
   });
 
+  it('done when its last answer said it is finished, until news comes', () => {
+    expect(triage(base({ keys: [], status: {}, lastPrompt: NOW - H, finished: true }))).toEqual({ verdict: 'done', why: 'said it is finished' });
+    expect(triage(base({ keys: [], status: {}, lastPrompt: NOW - H, finished: true, waiting: 1 })).verdict).toBe('act');
+  });
+
   it('a session without tickets is idle after a night without prompts', () => {
     expect(triage(base({ keys: ['slack/c1-1'], status: {}, lastPrompt: NOW - 30 * H }))).toEqual({ verdict: 'idle', why: 'no ticket, last prompt 30 h ago' });
     expect(triage(base({ keys: ['slack/c1-1'], status: {}, lastPrompt: NOW - 18 * H })).verdict).toBe('idle');

@@ -51,6 +51,8 @@ export type TriageInput = {
   now: number;
   /** The question its last answer ended on, while the user has not written in it since. */
   asks?: string;
+  /** Its last answer said it is finished ("You can close this session", `<id>.finished` from the Stop hook). */
+  finished?: boolean;
 };
 
 /** The session has tickets, all of them done (resolved, released, …), and none of their PRs is open. */
@@ -87,6 +89,9 @@ export function triage(t: TriageInput): Triage {
     if (!p.reviewing && Object.values(p.reviews ?? {}).some((r) => r.startsWith('CHANGES_REQUESTED'))) act.push(`${label}: changes requested`);
   }
   if (act.length) return { verdict: 'act', why: act.join('; ') };
+  // It told the user it is finished: news (above) brings it back, but it has no work left on its own (2026-12-15:
+  // a Slack-tag session that said so came back in Get back to work as 'in progress').
+  if (t.finished) return { verdict: 'done', why: 'said it is finished' };
   const idleFor = t.lastPrompt ? t.now - t.lastPrompt : Infinity;
   if (!tickets.length) {
     return idleFor >= IDLE_NO_TICKET_MS
@@ -157,5 +162,6 @@ export function sessionTriage(outputDir: string, id: string, keys: string[], wai
     lastPrompt: lastPromptOf(id, sessionsDir),
     now,
     asks: asksText(id, sessionsDir),
+    finished: existsSync(path.join(sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions'), `${id}.finished`)),
   });
 }

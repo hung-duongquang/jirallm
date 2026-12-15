@@ -23,6 +23,22 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('a reply saying the session can be closed marks it finished', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
+    const temp = path.join(root, 'temp');
+    const sessions = path.join(temp, 'jirallm-sessions');
+    mkdirSync(path.join(root, 'project', 'jira-export'), { recursive: true });
+    mkdirSync(sessions, { recursive: true });
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: path.join(root, 'project'), PATH: temp };
+    const transcript = path.join(root, 't.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: 'x' } }) + '\n');
+    const stop = (reply: string) => spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 });
+    stop("Your reply already lends Feature8 to Linh.\n\nYou can close this session. If Linh writes in the thread again, it will open again.");
+    expect(existsSync(path.join(sessions, 's1.finished'))).toBe(true);
+    stop('Deployed to Feature8; CI is running.');
+    expect(existsSync(path.join(sessions, 's1.finished'))).toBe(false);
+  });
+
   it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
     const reply = 'The simulator is live.\n\n**Next:**\n- Interactive simulators for the duplicate-message article.\n- Vietnamese versions for Viblo.';
     expect(run(reply, 'next', undefined, true)).toBe('Next: Interactive simulators for the duplicate-message article.');
