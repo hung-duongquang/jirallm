@@ -128,7 +128,7 @@ describe('stop hook: a session waiting on the user', () => {
 
 describe('stop hook: jirallm pin --every-stop', () => {
   /** The notify call a stop makes, captured by a fake jirallm on PATH; '' when none. */
-  function notified(reply: string, opener: string, everyStop: boolean): string {
+  function notified(reply: string, opener: string, everyStop: boolean, before: object[] = []): string {
     const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
     const project = path.join(root, 'project');
     const temp = path.join(root, 'temp');
@@ -142,7 +142,7 @@ describe('stop hook: jirallm pin --every-stop', () => {
     else writeFileSync(path.join(bin, 'jirallm'), `#!/bin/sh\necho "$@" > "${out}"\n`, { mode: 0o755 });
     if (everyStop) writeFileSync(path.join(sessions, 's1.everystop'), 'x');
     const transcript = path.join(root, 't.jsonl');
-    writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, ...before, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
     const sys = process.env.SystemRoot ? `${path.join(process.env.SystemRoot, 'System32')}${path.delimiter}` : '/bin:/usr/bin:';
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: `${bin}${path.delimiter}${sys}` };
     spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 });
@@ -155,7 +155,25 @@ describe('stop hook: jirallm pin --every-stop', () => {
   }, 30_000);
 
   it('stays quiet for a change report turn, and for a session without the mark', () => {
-    expect(notified('Nothing new in the feed.', '<task-notification>x</task-notification>', true)).toBe('');
+    expect(notified('Nothing new in the feed.', '<task-notification><summary>Monitor event: "jirallm changes"</summary><event>[jirallm delivery #3 · monitor 15:59] x</event></task-notification>', true)).toBe('');
     expect(notified('Posted the article.', 'post it', false)).toBe('');
   }, 60_000);
+
+  // Started this turn: an agent and a background command that have not reported back.
+  const launched = [
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }, { type: 'tool_use', id: 't2', name: 'Bash', input: { run_in_background: true } }, { type: 'tool_use', id: 't3', name: 'Monitor', input: {} }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'Async agent launched successfully.\nagentId: a1b2 (internal ID)' }] }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'Command running in background with ID: bx9. Output is being written to: x' }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't3', content: 'Monitor started with ID: bm1' }] } },
+  ];
+  const done = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n<summary>Background command done</summary>\n</task-notification>`;
+
+  it('waits while a background agent or command it started is still running', () => {
+    expect(notified('Two agents are drafting the posts; I will report when they finish.', 'draft the posts', true, launched.slice(0, 3))).toBe('');
+  }, 60_000);
+
+  it('notifies once the last background task reported back and the session stopped again', () => {
+    const agentDone = { type: 'user', message: { content: done('a1b2') } };
+    expect(notified('Both drafts are in drafts/.', done('bx9'), true, [...launched, agentDone])).toMatch(/done, Both drafts are in drafts\//);
+  }, 30_000);
 });

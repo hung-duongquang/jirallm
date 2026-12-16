@@ -51,6 +51,40 @@ function tailEntries(file) {
   }
 }
 
+/** The text of a transcript entry's message ('' when none). */
+const textOf = (e) => {
+  const c = e?.message?.content;
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c.map((x) => (x.type === 'text' ? x.text : x.type === 'tool_result' ? (typeof x.content === 'string' ? x.content : Array.isArray(x.content) ? x.content.map((y) => y.text ?? '').join(' ') : '') : '')).join(' ');
+};
+
+/**
+ * Background work the session started (an async agent, a background command) that has not reported back:
+ * the turn ended to wait for it, so the session is not done. Monitors run for good and do not count.
+ */
+export function backgroundPending(entries) {
+  const monitors = new Set();
+  const started = new Set();
+  const ended = new Set();
+  for (const e of entries) {
+    for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (c.type === 'tool_use' && c.name === 'Monitor') monitors.add(c.id);
+      if (c.type === 'tool_use' && c.name === 'TaskStop' && typeof (c.input?.task_id ?? c.input?.shell_id) === 'string') ended.add(c.input.task_id ?? c.input.shell_id);
+      if (c.type === 'tool_result' && !monitors.has(c.tool_use_id)) {
+        const text = textOf({ message: { content: [c] } });
+        const id = /Command running in background with ID: (\w+)/.exec(text)?.[1] ?? (/Async agent launched/.test(text) ? /agentId: (\w+)/.exec(text)?.[1] : undefined);
+        if (id) started.add(id);
+      }
+    }
+    if (e.toolUseResult?.isAsync && typeof e.toolUseResult.agentId === 'string') started.add(e.toolUseResult.agentId);
+    if (e.type === 'user') {
+      for (const m of textOf(e).matchAll(/<task-id>(\w+)<\/task-id>[\s\S]*?<status>(\w+)<\/status>/g)) if (m[2] !== 'running') ended.add(m[1]);
+    }
+  }
+  return [...started].filter((id) => !ended.has(id));
+}
+
 /** A prompt the user typed (not a tool result handed back as a user message). */
 const isUserPrompt = (e) =>
   e.type === 'user' &&
@@ -159,7 +193,7 @@ const SESSION_ID = /^[\w-]{1,100}$/;
  * brings its terminal up. With many sessions open, the user could not tell which one was waiting for them
  * (2026-12-10). The prompt hook removes `.asks` when the user writes in the session.
  */
-function noteQuestion(started = '') {
+function noteQuestion(started = '', pending = []) {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
@@ -180,7 +214,9 @@ function noteQuestion(started = '') {
   if (!question) {
     // `jirallm pin --every-stop`: a turn the user or a timer started (not a change report) notifies when it
     // ends, a plain toast with its first sentence; nothing waits, so no .asks (2026-12-16, the side-income work).
-    if (started && !/^\s*<task-notification>/.test(started) && existsSync(path.join(sessionsDir, `${id}.everystop`))) {
+    // A turn that ends to wait for its own background agent or command is not done: the notice comes once the
+    // last of them reported back (that report starts a turn) and the session stops again.
+    if (started && !/<summary>Monitor event|\[jirallm delivery/.test(started) && !pending.length && existsSync(path.join(sessionsDir, `${id}.everystop`))) {
       const reply = String(input.last_assistant_message ?? '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
       const first = reply.split(/(?<=[.!?])\s/)[0].slice(0, 160);
       if (first) {
@@ -233,7 +269,7 @@ try {
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
   try {
     const start = entries[from]?.message?.content;
-    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ');
+    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ', backgroundPending(entries));
   } catch {
     // A notice is a bonus.
   }
