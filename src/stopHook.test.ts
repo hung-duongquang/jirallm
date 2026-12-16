@@ -175,5 +175,11 @@ describe('stop hook: jirallm pin --every-stop', () => {
   it('notifies once the last background task reported back and the session stopped again', () => {
     const agentDone = { type: 'user', message: { content: done('a1b2') } };
     expect(notified('Both drafts are in drafts/.', done('bx9'), true, [...launched, agentDone])).toMatch(/done, Both drafts are in drafts\//);
+    // Reports absorbed mid-turn are written as a queue-operation or a queued_command attachment.
+    const absorbed = [
+      { type: 'queue-operation', operation: 'remove', content: done('bx9') },
+      { type: 'attachment', attachment: { type: 'queued_command', prompt: done('a1b2'), commandMode: 'task-notification' } },
+    ];
+    expect(notified('Published both posts.', 'publish them', true, [...launched, ...absorbed])).toMatch(/done, Published both posts\./);
   }, 30_000);
 });

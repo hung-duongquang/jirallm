@@ -60,7 +60,8 @@ const textOf = (e) => {
 };
 
 /**
- * Background work the session started (an async agent, a background command) that has not reported back:
+ * Background work the session started (an async agent, a background command) that has not reported back,
+ * counted from the user's last own prompt (a task from an earlier request, or a process since gone, never holds it):
  * the turn ended to wait for it, so the session is not done. Monitors run for good and do not count.
  */
 export function backgroundPending(entries) {
@@ -78,9 +79,9 @@ export function backgroundPending(entries) {
       }
     }
     if (e.toolUseResult?.isAsync && typeof e.toolUseResult.agentId === 'string') started.add(e.toolUseResult.agentId);
-    if (e.type === 'user') {
-      for (const m of textOf(e).matchAll(/<task-id>(\w+)<\/task-id>[\s\S]*?<status>(\w+)<\/status>/g)) if (m[2] !== 'running') ended.add(m[1]);
-    }
+    // A report arrives as a user message, or, absorbed mid-turn, as a queue-operation or queued_command
+    // attachment (2026-12-16: those were missed, four long-finished commands held every notice back).
+    for (const m of JSON.stringify(e).matchAll(/<task-id>(\w+)<\/task-id>(?:(?!<task-id>)[\s\S])*?<status>(\w+)<\/status>/g)) if (m[2] !== 'running') ended.add(m[1]);
   }
   return [...started].filter((id) => !ended.has(id));
 }
@@ -269,7 +270,7 @@ try {
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
   try {
     const start = entries[from]?.message?.content;
-    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ', backgroundPending(entries));
+    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ', backgroundPending(entries.slice(Math.max(0, entries.findLastIndex((e) => isUserPrompt(e) && !/^\s*<task-notification>/.test(textOf(e)))))));
   } catch {
     // A notice is a bonus.
   }
