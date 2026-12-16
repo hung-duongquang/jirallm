@@ -60,7 +60,9 @@ const isUserPrompt = (e) =>
 /** "<someone> asked (about …):" / "wants to know …:" / "hỏi …:" before the question: a reported question. */
 const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i;
 /** A reply that says there is nothing for the user: a question still pending from before is settled. */
-export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b/i;
+// "You don't need to do anything for now", "I'd drop my proposed reply": the session withdrew its ask itself, and
+// the To-do reminder stayed (2026-12-16, the regressie session).
+export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)/i;
 
 /** A reply that tells the user the session is finished and can be closed. */
 export const FINISHED = /\byou can (?:now |safely )?close (?:this|the) session\b|\b(?:this|the) session (?:can be closed|is (?:safe to close|done))\b|\bsafe to close (?:this|the) session\b/i;

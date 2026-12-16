@@ -121,5 +121,7 @@ describe('stop hook: a session waiting on the user', () => {
   it('settles a pending question when a later answer says there is nothing for the user', () => {
     expect(run('That is the analysis for Linh, so nothing for you to do.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
     expect(run('CI is still running.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBe('Shall I reply?');
+    expect(run('Thijs pinged Mathijs, the right person. I\'d drop my proposed reply to Mark. I\'ll wait for Mathijs.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
+    expect(run('Mathijs confirmed it. You don\'t need to do anything for now.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
   });
 });
