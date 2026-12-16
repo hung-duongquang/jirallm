@@ -215,7 +215,9 @@ try {
 
   const id = typeof input.session_id === 'string' && /^[\w-]{1,100}$/.test(input.session_id) ? input.session_id : '';
   const keysFile = path.join(os.tmpdir(), 'jirallm-sessions', `${id}.keys`);
-  const text = `${commands.join('\n')}\n${input.last_assistant_message ?? ''}`;
+  // The tickets the turn's commands worked on, not every key its answer names: a jirallm session that listed
+  // other sessions' tickets was asked to note them after each release push (2026-12-16).
+  const text = commands.join('\n');
   let keys = [...new Set(text.match(ISSUE_KEY) ?? [])].filter((k) => existsSync(path.join(outputDir, k.toLowerCase())));
   // The session's own tickets only stand in while they are exported and not finished: a session that once
   // worked on a ticket long resolved was asked about it after every unrelated push (2026-12-15, ZOD-2999 in

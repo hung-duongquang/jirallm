@@ -40,7 +40,7 @@ describe('stop hook: a session waiting on the user', () => {
   });
 
   it('after a push, reminds to note only an open ticket of the session', () => {
-    const remind = (status: string) => {
+    const remind = (status: string, reply = 'Released.', ownKeys = true) => {
       const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
       const project = path.join(root, 'project');
       const temp = path.join(root, 'temp');
@@ -48,7 +48,7 @@ describe('stop hook: a session waiting on the user', () => {
       mkdirSync(path.join(project, 'jira-export', 'zod-1'), { recursive: true });
       writeFileSync(path.join(project, 'jira-export', 'zod-1', 'task.md'), `---\nkey: ZOD-1\nstatus: "${status}"\n---\n`);
       mkdirSync(sessions, { recursive: true });
-      writeFileSync(path.join(sessions, 's1.keys'), 'ZOD-1\n');
+      if (ownKeys) writeFileSync(path.join(sessions, 's1.keys'), 'ZOD-1\n');
       const transcript = path.join(root, 't.jsonl');
       writeFileSync(
         transcript,
@@ -57,10 +57,12 @@ describe('stop hook: a session waiting on the user', () => {
           .join('\n') + '\n'
       );
       const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
-      return spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: 'Released.' }), encoding: 'utf8', timeout: 20000 }).stdout;
+      return spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 }).stdout;
     };
     expect(remind('In Progress')).toContain('about ZOD-1');
     expect(remind('Resolved')).toBe('');
+    // A key the answer only names (another session's ticket) is not what the push worked on.
+    expect(remind('In Progress', 'Released. ZOD-1 (#5b79) is the one that needs you.', false)).toBe('');
   });
 
   it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
