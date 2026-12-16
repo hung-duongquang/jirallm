@@ -121,6 +121,23 @@ export function nextPlanOf(reply) {
   return first ? `Next: ${first}` : '';
 }
 
+/**
+ * A heading that hands the user a step ("**What you need to do:** start a new session …", "Your turn:",
+ * "Action needed from you:"), in any session: no question mark and no "please", yet it waits on the user
+ * (2026-12-16, the side-income handoff went unnoticed). Its first item or sentence, '' when there is none.
+ */
+export function userStepOf(reply) {
+  const text = String(reply ?? '').replace(/```[\s\S]*?```/g, ' ');
+  const head =
+    /^[ \t]*(?:#+[ \t]*)?\*{0,2}(?:what you (?:need|have) to do|(?:things |steps? )?(?:for you|you need) to do|your (?:turn|part|steps?|to-?dos?|action)|action (?:needed|required)(?: from you)?|needs you)(?: (?:now|next|first|today))?(?:\*{0,2}[ \t]*:\*{0,2}|\*{0,2}[ \t]*$)[ \t]*(.*)$/gim;
+  let last;
+  for (let m = head.exec(text); m; m = head.exec(text)) last = m;
+  if (!last) return '';
+  const rest = `${last[1]}\n${text.slice(last.index + last[0].length)}`;
+  const first = rest.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\*\*/g, '').replace(/`/g, '').trim()).find(Boolean);
+  return first ? first.split(/(?<=[.!])\s/)[0].slice(0, 200) : '';
+}
+
 /** An exported ticket whose status is not finished (resolved, done, closed, released, ready for release). */
 function openTicket(key) {
   try {
@@ -153,7 +170,8 @@ function noteQuestion() {
   } catch {
     // Best effort.
   }
-  const question =questionOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
+  const question =
+    questionOf(input.last_assistant_message) || userStepOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
   // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
   // says itself there is nothing for the user (then the banner and the phone reminder go too).

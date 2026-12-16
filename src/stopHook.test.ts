@@ -78,6 +78,15 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run('Next week I will look at the numbers.', 'next', undefined, true)).toBeUndefined();
   });
 
+  it('a "What you need to do" heading hands the user a step, in any session', () => {
+    const reply =
+      "I've stopped working in this session and handed the work over.\n\nDone since your last message:\n- **Photo:** in all 10 author boxes.\n\n" +
+      '**What you need to do:** start a new Claude Code session in `C:\\side-income` and tell it to read `HANDOFF.md`. Two timers would have run twice, so I cancelled them:\n- today at 15:15: check the emails.';
+    expect(run(reply, 'x')).toBe('start a new Claude Code session in C:\\side-income and tell it to read HANDOFF.md.');
+    expect(run('Built and pushed.\n\n## Your turn\n1. Send the two drafts in Gmail.\n2. Then say go.', 'x')).toBe('Send the two drafts in Gmail.');
+    expect(run('I listed what you need to do in the README, nothing waits on you now.', 'x')).toBeUndefined();
+  });
+
   it('records the question its answer ends on', () => {
     expect(run('CI is green.\n\nThe F2 fix is ready. Shall I commit, push and open the PR?', '<task-notification>x</task-notification>')).toBe('Shall I commit, push and open the PR?');
     expect(run('Done. Still waiting for your go on the reproduction test.', 'go on')).toBe('Still waiting for your go on the reproduction test');
