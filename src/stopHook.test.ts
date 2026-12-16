@@ -85,6 +85,13 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run(reply, 'x')).toBe('start a new Claude Code session in C:\\side-income and tell it to read HANDOFF.md.');
     expect(run('Built and pushed.\n\n## Your turn\n1. Send the two drafts in Gmail.\n2. Then say go.', 'x')).toBe('Send the two drafts in Gmail.');
     expect(run('I listed what you need to do in the README, nothing waits on you now.', 'x')).toBeUndefined();
+    // 2026-12-16: the regressie session waited on an AWS login, no notice.
+    expect(run("The regressie run crashed.\n\nWhat I need from you: refresh the AWS test login. Type `! ./keyhub-login.ps1` here and pick zd-test. After that I'll read the regressie pods.", 'x'))
+      .toBe('Type ! ./keyhub-login.ps1 here and pick zd-test');
+    expect(run('The regressie run crashed.\n\nWhat I need from you: refresh the AWS test login. After that I\'ll read the pods.', 'x')).toBe('refresh the AWS test login.');
+    expect(run('The AWS login expired. Type `! ./keyhub-login.ps1` here and pick zd-test, then I can read the pods.', 'x')).toBe(
+      'Type ! ./keyhub-login.ps1 here and pick zd-test, then I can read the pods',
+    );
   });
 
   it('records the question its answer ends on', () => {

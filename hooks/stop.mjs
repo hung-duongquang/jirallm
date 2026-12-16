@@ -97,7 +97,7 @@ export function questionOf(reply) {
     .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
     .replace(/`[^`]*`/g, ' ')
     .replace(/\s+/g, ' ');
-  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in)|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
+  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|(?<!\b(?:I'll|I will|I|we|to)\s)(?:type|run) RUNCMD\d+|once you(?:'ve| have)? (?:run|signed in|logged in)|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
   // "…; open Chrome and I'll check for replies" is the user's step before Claude can go on (2026-12-16: a
   // project session waited on it, no notice).
   const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r));
@@ -129,7 +129,7 @@ export function nextPlanOf(reply) {
 export function userStepOf(reply) {
   const text = String(reply ?? '').replace(/```[\s\S]*?```/g, ' ');
   const head =
-    /^[ \t]*(?:#+[ \t]*)?\*{0,2}(?:what you (?:need|have) to do|(?:things |steps? )?(?:for you|you need) to do|your (?:turn|part|steps?|to-?dos?|action)|action (?:needed|required)(?: from you)?|needs you)(?: (?:now|next|first|today))?(?:\*{0,2}[ \t]*:\*{0,2}|\*{0,2}[ \t]*$)[ \t]*(.*)$/gim;
+    /^[ \t]*(?:#+[ \t]*)?\*{0,2}(?:what you (?:need|have) to do|what (?:I|we) need (?:from you|you to do)|(?:I|we) need from you|over to you|(?:things |steps? )?(?:for you|you need) to do|your (?:turn|part|steps?|to-?dos?|action)|action (?:needed|required)(?: from you)?|needs you)(?: (?:now|next|first|today))?(?:\*{0,2}[ \t]*:\*{0,2}|\*{0,2}[ \t]*$)[ \t]*(.*)$/gim;
   let last;
   for (let m = head.exec(text); m; m = head.exec(text)) last = m;
   if (!last) return '';
