@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isRunning } from './resume.js';
 import { OTHER_ITEM, pendingCounts, readAck, readDeliveries, WATCH_AT_MARKER } from './watch.js';
+import { kickStaleWatch } from './watchTask.js';
 
 export type StatusLineOptions = { outputDir?: string };
 
@@ -108,6 +109,8 @@ export function runStatusLine(opts: StatusLineOptions): void {
   }
   const project = input.workspace?.project_dir ?? input.cwd ?? process.cwd();
   const outputDir = opts.outputDir ?? path.join(project, 'jira-export');
-  const line = statusLine(outputDir, input.session_id, Date.now(), sessionKeys(input.session_id), askingSessions(input.session_id));
+  // A watch stuck since a sleep is started again from here: the status line runs in every open session.
+  const kicked = kickStaleWatch(outputDir);
+  const line = statusLine(outputDir, input.session_id, Date.now(), sessionKeys(input.session_id), askingSessions(input.session_id)) + (kicked ? ' (restarting the watch)' : '');
   if (line) console.log(line);
 }

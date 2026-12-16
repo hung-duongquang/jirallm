@@ -55,6 +55,9 @@ describe('smart resume (get back to work)', () => {
     const q = workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }), session('old-cut', ['ZOD-3'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3 * 86_400_000).toISOString() }), session('idle-wip', ['ZOD-2'], { waiting: 0, triage: working }), session('ci', ['ZOD-7'])], 4, NOW);
     expect(q.map((x) => [x.id, x.wake])).toEqual([['ci', true], ['wip', false]]);
     expect(q[1].why[0]).toBe('cut off mid-turn: ZOD-1 In Progress');
+    // Open when the user stopped and still in progress: the work they left off comes back; waiting work does not.
+    const left = workQueue(w.outputDir, [session('left', ['ZOD-4'], { waiting: 0, triage: working, lastOpen: true }), session('left-waiting', ['ZOD-5'], { waiting: 0, triage: { verdict: 'waiting', why: '' }, lastOpen: true })], 4, NOW);
+    expect(left.map((x) => [x.id, x.why[0]])).toEqual([['left', 'open when you stopped, in progress: ZOD-1 In Progress']]);
     expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
   });
 

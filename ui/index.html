@@ -1364,8 +1364,11 @@ function renderSessions(list) {
   const work = $('resumeWork');
   if (work) work.onclick = async () => {
     work.disabled = true;
+    // After a sleep the server first lets the watch catch up (up to 3 min): say so instead of a dead button.
+    const slow = setTimeout(() => { work.textContent = 'Catching up on news first…'; }, 1500);
     try {
       const r = await api('/api/sessions/work', { dir: outDir() });
+      clearTimeout(slow);
       toast(`Opening ${r.opened} session${r.opened === 1 ? '' : 's'}: the ones with news start on it by themselves`);
     } catch (e) { toast(e.message); }
     setTimeout(() => { lastSessionsJson = ''; refreshSessions(); }, 8000);

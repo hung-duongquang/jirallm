@@ -66,13 +66,17 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
       claims.push(...news.map((l) => `news:${l}`));
     }
     const wake = score > 0;
-    // Without a reason above, only a session cut off while it worked (a reboot mid-turn). One that finished its
-    // turn comes back for news, a question or its PR; 'in progress' alone (an open ticket, a recent prompt)
-    // reopened 12 sessions after a reboot, one of which needed the user (2026-12-15).
-    // A turn cut off days ago was given up: only one from the last day counts.
+    // Without a reason above: a session cut off while it worked (a reboot mid-turn, in the last day; one cut off
+    // days ago was given up), or one still in progress that was open when the user stopped (the work they left
+    // off). 'In progress' alone (an open ticket, a recent prompt) reopened 12 sessions after a reboot
+    // (2026-12-15); without it, the next morning only one came back and not the session the user had been
+    // working in all day (2026-12-16).
     if (!score && s.midTurn && now - Date.parse(s.lastActivity) < MID_TURN_DAY_MS) {
       score = 10;
       why.push(`cut off mid-turn${s.triage ? `: ${short(s.triage.why)}` : ''}`);
+    } else if (!score && s.lastOpen && s.triage?.verdict === 'working') {
+      score = 10;
+      why.push(`open when you stopped, in progress: ${short(s.triage.why)}`);
     }
     if (score) ranked.push({ id: s.id, title: s.title || s.keys.slice(0, 3).join(', '), score, why, wake, claims, at: s.lastActivity });
   }

@@ -542,6 +542,7 @@ async function handle(req, res) {
       case 'GET /api/sessions/work': {
         // "Get back to work": the few closed sessions worth opening now, ranked (smartResume.ts).
         const outputDir = resolveOutputDir(url.searchParams.get('dir'));
+        lib.kickStaleWatch(outputDir); // A watch stuck since a sleep: started again, the count follows.
         sendJson(res, 200, lib.workQueue(outputDir, lib.claudeSessions(outputDir)));
         return;
       }
@@ -549,6 +550,13 @@ async function handle(req, res) {
         // Opens them, best first, spaced out; a session opened for news starts with a prompt to handle it.
         const body = await readJsonBody(req);
         const outputDir = resolveOutputDir(body.dir);
+        // Right after a sleep or reboot the watch has not run yet (or Task Scheduler is stuck): the queue would be
+        // the evening's (2026-12-16: one session, no overnight news). Start it, and wait for its round (3 min at most).
+        const asked = Date.now();
+        if (asked - (lib.lastWatchRun(outputDir) || 0) >= lib.WATCH_STALE_MS) {
+          lib.kickStaleWatch(outputDir, asked);
+          while (Date.now() - asked < 180_000 && !(lib.lastWatchRun(outputDir) > asked)) await new Promise((r) => setTimeout(r, 3000));
+        }
         const due = lib.workQueue(outputDir, lib.claudeSessions(outputDir));
         due.forEach((w, i) =>
           setTimeout(() => {
