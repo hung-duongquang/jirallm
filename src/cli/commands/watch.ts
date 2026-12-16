@@ -1174,6 +1174,8 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
   }
   const pushedFile = pushedMarkerPath(outputDir, session);
   const pushed = readStamp(pushedFile);
+  // A pinned project (`jirallm pin`) is no ticket work: the workspace's other tickets are not its business.
+  const project = existsSync(path.join(os.tmpdir(), 'jirallm-sessions', `${session}.project`));
   const from = focus.pushOnly && pushed > seen ? pushed : seen;
   const entries = changeEntries(readFileSync(file, 'utf-8')).filter((e) => e.stamp > from);
   if (entries.length === 0) return null;
@@ -1197,7 +1199,7 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
         if (!focus.pushOnly && e.stamp <= pushed && delivered.includes(`${l} (${e.stamp})`)) continue;
         mine.delete(item);
         mine.set(item, `${l} (${e.stamp})`);
-      } else if (!focus.pushOnly) {
+      } else if (!focus.pushOnly && !project) {
         others.delete(item);
         others.set(item, true);
       }
@@ -1348,6 +1350,13 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     if (opts.prs) changes.push(...prChanges(opts.prs, outputDir, opts.dryRun));
     // Actions runs a session follows (a deploy waiting for approval): only `gh api` calls, no repo needed.
     changes.push(...actionRunChanges(outputDir, opts.dryRun));
+    // Public feeds a project follows (article comments, HN and Reddit posts, a GitHub repo): read by URL.
+    try {
+      const { feedChanges } = await import('./feedWatch.js');
+      changes.push(...(await feedChanges(outputDir, opts.dryRun)));
+    } catch (err) {
+      changes.push({ line: `feeds: check failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`, error: true });
+    }
     // PR links into other repos (an infra or deploy PR waiting for approval): read by URL, no checkout.
     const otherFollowed = splitByRepo(followedRepoPrs(), opts.prs ? prsRepo(outputDir) : undefined).other;
     changes.push(...repoPrChanges(outputDir, opts.dryRun, otherFollowed));

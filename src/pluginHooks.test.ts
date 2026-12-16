@@ -272,3 +272,30 @@ describe('Claude Desktop (runs hooks, starts no plugin monitors)', () => {
     }
   });
 });
+
+describe('a project folder (jirallm pin --folder)', () => {
+  it('pins a session started there and hands it the handshake, served by the workspace export', () => {
+    const { project, sessions, env } = workspace();
+    const folder = path.join(path.dirname(project), 'side-income');
+    mkdirSync(folder);
+    writeFileSync(path.join(folder, '.jirallm-project'), JSON.stringify({ workspace: project }));
+    const out = spawnSync(process.execPath, ['hooks/session-start.mjs'], {
+      env: { ...env, CLAUDE_PROJECT_DIR: folder },
+      input: JSON.stringify({ session_id: 'f1', source: 'startup' }),
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+    expect(out.stdout).toContain('jirallm session id: f1');
+    expect(existsSync(path.join(sessions, 'f1.project'))).toBe(true);
+    expect(readFileSync(path.join(sessions, 'f1.start'), 'utf8').split('\n')[0]).toBe(folder);
+  });
+
+  it('does nothing in a plain folder', () => {
+    const { project, sessions, env } = workspace();
+    const plain = path.join(path.dirname(project), 'plain');
+    mkdirSync(plain);
+    spawnSync(process.execPath, ['hooks/session-start.mjs'], { env: { ...env, CLAUDE_PROJECT_DIR: plain }, input: JSON.stringify({ session_id: 'g1', source: 'startup' }), encoding: 'utf8', timeout: 20000 });
+    expect(existsSync(path.join(sessions, 'g1.project'))).toBe(false);
+    expect(existsSync(path.join(sessions, 'g1.start'))).toBe(false);
+  });
+});

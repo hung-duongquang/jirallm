@@ -72,4 +72,17 @@ describe('smart resume (get back to work)', () => {
     expect(q.map((x) => x.id)).toEqual(['ci', 'project']);
     expect(q[1].why[0]).toMatch(/^project to-do: Your 4 drafts/);
   });
+
+  it('brings a pinned project back for news on what it follows, before a mere to-do', () => {
+    const w = workspace();
+    w.log(NOW - 3600_000, ['feed/hn/7: 1 new comment on "Show HN" — a: "how?"', 'feed/hn/8: points 1 → 9 on "Other"']);
+    const idle = { verdict: 'idle', why: '' } as const;
+    const q = workQueue(w.outputDir, [
+      session('todo', [], { project: true, triage: idle, asks: { at: '', text: 'Press Send' } }),
+      session('commented', ['feed/hn/7'], { project: true, triage: idle }),
+      session('points', ['feed/hn/8'], { project: true, triage: idle }),
+    ], 4, NOW);
+    expect(q.map((x) => [x.id, x.wake])).toEqual([['commented', true], ['todo', false]]);
+    expect(q[0].why[0]).toMatch(/^feed\/hn\/7: 1 new comment/);
+  });
 });

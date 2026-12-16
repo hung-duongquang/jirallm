@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changesMessage, jirallm, markOpen, outputDir, refreshResumeTasks, unseenChanges } from './changes.mjs';
+import { changesMessage, jirallm, markOpen, outputDir, projectFolder, refreshResumeTasks, unseenChanges } from './changes.mjs';
 import { interruptedWatches, watchesContext } from './watches.mjs';
 
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
@@ -141,6 +141,15 @@ if (!versionOut) {
   );
 } else if (existsSync(outputDir)) {
   restoreSessionKeys();
+  // A session in a project folder is that project's: pinned (never auto-closed, started each workday).
+  if (projectFolder && session) {
+    try {
+      const pin = path.join(sessionsDir, `${session}.project`);
+      if (!existsSync(pin)) writeFileSync(pin, new Date().toISOString());
+    } catch {
+      // Pinned by `jirallm pin` instead.
+    }
+  }
   // A resumed CLI session (`jirallm resume`, Resume in the UI) sits idle until a prompt: news put into its
   // start context waits unread. Its monitor pushes the news of its own tickets within seconds instead,
   // which makes it act at once; other tickets' names still come with the next prompt.

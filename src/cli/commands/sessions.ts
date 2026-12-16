@@ -196,6 +196,35 @@ export function asksOf(id: string, sessionsDir: string): { at: string; text: str
 /** Marks a long-running project session (`jirallm pin`): no ticket, worked on over days. */
 export const projectFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.project`);
 
+/**
+ * A project folder (`jirallm pin --folder <dir>`): work that is no Jira ticket, kept out of the workspace
+ * (its CLAUDE.md, memory and tickets), whose sessions are still jirallm's. The marker names the workspace
+ * whose export and watch serve it; the plugin hooks run there as in the workspace, and pin each session.
+ */
+export const PROJECT_MARKER = '.jirallm-project';
+
+/** The workspace a project folder belongs to (resolved), or undefined when `dir` is none. */
+export function projectFolderWorkspace(dir: string): string | undefined {
+  try {
+    const workspace = (JSON.parse(readFileSync(path.join(dir, PROJECT_MARKER), 'utf8')) as { workspace?: unknown }).workspace;
+    return typeof workspace === 'string' && workspace ? path.resolve(workspace) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Makes `dir` a project folder of `workspace`; returns the marker file. */
+export function makeProjectFolder(dir: string, workspace: string): string {
+  const root = path.resolve(workspace);
+  if (!existsSync(path.join(root, 'jira-export'))) throw new Error(`${root} is no jirallm workspace (no jira-export folder): run this from the workspace or pass --workspace`);
+  const target = path.resolve(dir);
+  if (target === root) throw new Error('The workspace itself is no project folder');
+  mkdirSync(target, { recursive: true });
+  const file = path.join(target, PROJECT_MARKER);
+  writeFileSync(file, `${JSON.stringify({ workspace: root }, null, 2)}\n`);
+  return file;
+}
+
 /** Pins or unpins a session as a project; returns whether it is pinned now. */
 export function pinSession(id: string, on = true, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): boolean {
   if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`Not a session id: ${id}`);
@@ -243,9 +272,10 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       if (!f.endsWith('.start')) continue;
       const id = f.slice(0, -'.start'.length);
       const [dirLine = '', , transcript = ''] = read(path.join(sessionsDir, f)).split('\n').map((l) => l.trim());
-      if (path.resolve(dirLine) !== project) continue;
+      // Also the sessions of this workspace's project folders (`jirallm pin --folder`).
+      if (path.resolve(dirLine) !== project && (!dirLine || projectFolderWorkspace(dirLine) !== project)) continue;
       // Handshakes from before 0.32 hold no transcript path: use Claude Code's default location.
-      transcripts.set(id, transcript || path.join(os.homedir(), '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`));
+      transcripts.set(id, transcript || path.join(os.homedir(), '.claude', 'projects', path.resolve(dirLine).replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`));
       ids.add(id);
     }
   }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -147,5 +147,23 @@ describe('newMessagesQuote', () => {
     expect(q).toContain('…"');
     expect(q).not.toContain('unrelated');
     expect(newMessagesQuote('## A · t\n\nold')).toBe('');
+  });
+});
+
+describe('a pinned project', () => {
+  it('hears what it follows and nothing about the workspace tickets', () => {
+    const id = `project-${process.pid}-${Date.now()}`;
+    const pin = path.join(os.tmpdir(), 'jirallm-sessions', `${id}.project`);
+    mkdirSync(path.dirname(pin), { recursive: true });
+    writeFileSync(pin, '');
+    try {
+      log([['2026-12-16 10:00', ['- feed/hn/7: 1 new comment on "Show HN" — a: "b"', '- ZOD-4001: Comments changed']]]);
+      const report = changesReport(dir, true, 20, id, { keys: ['feed/hn/7'] })!;
+      expect(report).toContain('- feed/hn/7: 1 new comment');
+      expect(report).not.toContain('Other changes');
+      expect(report).not.toContain('ZOD-4001');
+    } finally {
+      rmSync(pin, { force: true });
+    }
   });
 });

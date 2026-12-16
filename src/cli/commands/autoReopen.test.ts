@@ -2,7 +2,7 @@ import { mkdtempSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACTIONABLE, MAX_RUNNING, sessionsToReopen, takeWake } from './autoReopen.js';
+import { ACTIONABLE, DAY_PROMPT, markWake, MAX_RUNNING, projectsToStart, sessionsToReopen, takeWake, takeWakePrompt, WAKE_PROMPT } from './autoReopen.js';
 import type { ClosedNews } from './closedSessions.js';
 
 const news = (id: string, lines: string[], cwd = 'C:/ws'): ClosedNews => ({ id, title: `T ${id}`, lines, cwd });
@@ -46,5 +46,37 @@ describe('auto-reopen', () => {
     const old = new Date(Date.now() - 2 * 3600_000);
     utimesSync(path.join(dir, 'y.wake'), old, old);
     expect(takeWake('y', dir)).toBe(false);
+  });
+});
+
+describe('the workday of a pinned project', () => {
+  const at = (iso: string) => new Date(iso);
+  const project = (id: string, lastActivity: string, extra = {}) => ({ id, project: true, running: false, lastActivity, ...extra });
+
+  it('starts a pinned project not worked on today, once, on workdays in work hours', () => {
+    const mon = at('2026-12-14T09:00:00');
+    const r = projectsToStart([project('p', '2026-12-11T15:00:00'), { id: 't', running: false, lastActivity: '2026-12-11T15:00:00' }], {}, 0, mon);
+    expect(r.ids).toEqual(['p']);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00')], r.started, 0, at('2026-12-14T11:00:00')).ids).toEqual([]);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00')], {}, 0, at('2026-12-13T09:00:00')).ids).toEqual([]);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00')], {}, 0, at('2026-12-14T06:30:00')).ids).toEqual([]);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00')], {}, 0, at('2026-12-14T18:00:00')).ids).toEqual([]);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00')], {}, MAX_RUNNING, mon).ids).toEqual([]);
+  });
+
+  it('leaves one alone that runs or already ran today, and starts one per round', () => {
+    const mon = at('2026-12-14T09:00:00');
+    expect(projectsToStart([project('p', '2026-12-14T07:30:00')], {}, 0, mon).ids).toEqual([]);
+    expect(projectsToStart([project('p', '2026-12-11T15:00:00', { running: true })], {}, 0, mon).ids).toEqual([]);
+    expect(projectsToStart([project('a', '2026-12-11T15:00:00'), project('b', '2026-12-11T15:00:00')], {}, 0, mon).ids).toEqual(['a']);
+  });
+
+  it('starts it with the workday prompt', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'reopen-'));
+    markWake('d', dir, Date.now(), 'day');
+    expect(takeWakePrompt('d', dir)).toBe(DAY_PROMPT);
+    markWake('n', dir);
+    expect(takeWakePrompt('n', dir)).toBe(WAKE_PROMPT);
+    expect(DAY_PROMPT).not.toContain('"');
   });
 });

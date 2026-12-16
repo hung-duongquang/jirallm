@@ -5,7 +5,24 @@ import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 
-export const outputDir = path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), 'jira-export');
+const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+
+/** The workspace a project folder (`jirallm pin --folder`, marker .jirallm-project) belongs to, or ''. */
+export function projectWorkspace(dir) {
+  try {
+    const workspace = JSON.parse(readFileSync(path.join(dir, '.jirallm-project'), 'utf8')).workspace;
+    return typeof workspace === 'string' && workspace ? path.resolve(workspace) : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Set when this session runs in a project folder: work that is no Jira ticket, kept out of the workspace.
+ * Its export and watch are the workspace's; it hears only what it follows (no other tickets' names).
+ */
+export const projectFolder = existsSync(path.join(projectDir, 'jira-export')) ? '' : projectWorkspace(projectDir);
+export const outputDir = path.join(projectFolder || projectDir, 'jira-export');
 const changesFile = path.join(outputDir, 'CHANGES.md');
 const SESSION_ID = /^[\w-]{1,100}$/;
 

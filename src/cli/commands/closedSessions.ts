@@ -19,7 +19,7 @@ import { claudeSessions } from './sessions.js';
 import { waitingLines } from './watch.js';
 
 /** What is worth interrupting for: someone reviewed, CI failed, it merged, a new comment, reply or message. */
-export const IMPORTANT = /\breviewed:|\bCI failed\b|: merged\b|\bnew comments?\b|\bnew repl(?:y|ies)\b|\bnew message about\b|\bawaiting\b|tagged you|changes requested/i;
+export const IMPORTANT = /\breviewed:|\bCI failed\b|: merged\b|\bnew comments?\b|\bnew issues?\b|\bnew repl(?:y|ies)\b|\bnew message about\b|\bawaiting\b|tagged you|changes requested/i;
 
 /** Written by each watch run with --closed-sessions; the hook's summary needs it to be recent. */
 export const MARKER = '.watch.closed-sessions';
@@ -54,7 +54,8 @@ export function closedSessionNews(outputDir: string, sessionsDir = defaultSessio
   const out: ClosedNews[] = [];
   for (const s of claudeSessions(outputDir, 7, sessionsDir, now)) {
     // A session whose tickets are all done and whose PRs are merged has history waiting, not news.
-    if (s.running || !s.keys.length || sessionDone(outputDir, s.keys)) continue;
+    // A pinned project has no ticket to be done: news on what it follows (a comment on its article) counts.
+    if (s.running || !s.keys.length || (!s.project && sessionDone(outputDir, s.keys))) continue;
     const lines = waitingLines(outputDir, s.id, s.keys, since).filter((l) => IMPORTANT.test(l));
     if (lines.length) out.push({ id: s.id, title: s.title || s.keys.slice(0, 3).join(', '), lines: [...new Set(lines)], cwd: sessionCwd(s.id, sessionsDir) });
   }

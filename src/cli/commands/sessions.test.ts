@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { claudeSessions, endsMidTurn, markShared, removeSession, shownTitle, type SessionOverview } from './sessions.js';
+import { claudeSessions, endsMidTurn, makeProjectFolder, markShared, projectFolderWorkspace, removeSession, shownTitle, type SessionOverview } from './sessions.js';
 import { changesReport, tagDelivery } from './watch.js';
 
 describe('shownTitle', () => {
@@ -144,5 +144,25 @@ describe('shared items', () => {
     expect(list[0]!.shared).toEqual([{ item: 'ZOD-1', with: 'T b' }]);
     expect(list[1]!.shared).toEqual([{ item: 'ZOD-1', with: 'T a' }]);
     expect(list[2]!.shared).toBeUndefined();
+  });
+});
+
+describe('project folders', () => {
+  it('lists the sessions of a project folder of this workspace, not of other folders', () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'ws-'));
+    const dir = path.join(workspace, 'jira-export');
+    mkdirSync(dir);
+    const folder = path.join(mkdtempSync(path.join(tmpdir(), 'side-')), 'side-income');
+    makeProjectFolder(folder, workspace);
+    expect(projectFolderWorkspace(folder)).toBe(path.resolve(workspace));
+    expect(projectFolderWorkspace(workspace)).toBeUndefined();
+    expect(() => makeProjectFolder(folder, folder)).toThrow(/no jirallm workspace/);
+    const tmp = mkdtempSync(path.join(tmpdir(), 'sessions-tmp-'));
+    const transcript = path.join(tmp, 'p.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: 'plan the week' } }) + '\n');
+    writeFileSync(path.join(tmp, 'p.start'), `${folder}\nstartup\n${transcript}`);
+    writeFileSync(path.join(tmp, 'p.project'), '');
+    writeFileSync(path.join(tmp, 'o.start'), `${tmp}\nstartup\n${transcript}`);
+    expect(claudeSessions(dir, 7, tmp).map((s) => [s.id, s.project])).toEqual([['p', true]]);
   });
 });

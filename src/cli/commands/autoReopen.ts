@@ -16,10 +16,11 @@ import path from 'node:path';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
 import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from './closedSessions.js';
 import { openJirallmWindow } from './resume.js';
+import { sessionCwd } from './notify.js';
 import { claudeSessions } from './sessions.js';
 
 /** News that needs the session to do something (an author push = re-review for a review session); merges and approvals are left out. */
-export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b/i;
+export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
 export const MAX_PER_ROUND = 2;
 export const MAX_RUNNING = 8;
 const STATE = AUTO_REOPEN_STATE;
@@ -35,21 +36,65 @@ export const WAKE_PROMPT =
 
 const wakeFile = (sessionsDir: string, id: string) => path.join(sessionsDir, `${id}.wake`);
 
-/** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT. */
-export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): void {
-  writeFileSync(wakeFile(sessionsDir, id), new Date(now).toISOString());
+/** The first prompt of a pinned project jirallm started for the workday. */
+export const DAY_PROMPT =
+  'jirallm started this pinned project for the workday. Check what came in since you last worked on it, plan today\'s work from the project\'s own plan, ' +
+  'and carry on with it. Ask me only what really needs me.';
+
+/** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT (DAY_PROMPT for a project's workday start). */
+export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now(), kind: 'news' | 'day' = 'news'): void {
+  writeFileSync(wakeFile(sessionsDir, id), `${kind === 'day' ? 'day ' : ''}${new Date(now).toISOString()}`);
 }
 
-/** For `jirallm resume`: whether this session was reopened by --auto-reopen (the marker is taken once). */
-export function takeWake(id: string, sessionsDir: string, now = Date.now()): boolean {
+/** For `jirallm resume`: the first prompt of a session jirallm reopened, or '' (the marker is taken once). */
+export function takeWakePrompt(id: string, sessionsDir: string, now = Date.now()): string {
   const f = wakeFile(sessionsDir, id);
   try {
     const fresh = now - statSync(f).mtimeMs < WAKE_FRESH_MS;
+    const day = readFileSync(f, 'utf8').startsWith('day');
     unlinkSync(f);
-    return fresh;
+    return fresh ? (day ? DAY_PROMPT : WAKE_PROMPT) : '';
   } catch {
-    return false;
+    return '';
   }
+}
+
+/** Whether this session was reopened by --auto-reopen (the marker is taken once). */
+export function takeWake(id: string, sessionsDir: string, now = Date.now()): boolean {
+  return !!takeWakePrompt(id, sessionsDir, now);
+}
+
+/** Workdays from DAY_FROM_HOUR to DAY_UNTIL_HOUR (local): a pinned project not yet worked on that day is started. */
+export const DAY_FROM_HOUR = 7;
+export const DAY_UNTIL_HOUR = 17;
+const localDay = (t: Date) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+
+/**
+ * The pinned projects to start for the workday (2026-12-16: the user had to come back to a long-running
+ * project each morning and ask "what next"). One that ran today, or was started today, is left alone; so
+ * is any outside workdays and work hours. Returns the ids to start (at most one per round) and the
+ * updated record of days.
+ */
+export function projectsToStart(
+  sessions: Array<{ id: string; project?: boolean; running: boolean; lastActivity: string }>,
+  started: Record<string, string>,
+  running: number,
+  now: Date
+): { ids: string[]; started: Record<string, string> } {
+  const day = localDay(now);
+  const next: Record<string, string> = {};
+  const ids: string[] = [];
+  const workday = now.getDay() >= 1 && now.getDay() <= 5 && now.getHours() >= DAY_FROM_HOUR && now.getHours() < DAY_UNTIL_HOUR;
+  for (const s of sessions) {
+    if (!s.project) continue;
+    // Worked on today (open now, or active earlier today): its day has begun.
+    if (s.running || localDay(new Date(s.lastActivity)) === day) next[s.id] = day;
+    else if (started[s.id]) next[s.id] = started[s.id]!;
+    if (next[s.id] === day || !workday || ids.length || running >= MAX_RUNNING) continue;
+    ids.push(s.id);
+    next[s.id] = day;
+  }
+  return { ids, started: next };
 }
 
 /** The closed sessions to reopen now, with the news that decides it. */
@@ -73,7 +118,7 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
   const now = opts.now ?? Date.now();
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
   const stateFile = path.join(outputDir, STATE);
-  let state: { since?: string; opened?: Record<string, string> } = {};
+  let state: { since?: string; opened?: Record<string, string>; days?: Record<string, string> } = {};
   try {
     state = existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as typeof state) : {};
   } catch {
@@ -81,7 +126,8 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
   }
   const since = state.since ?? stampOf(now - FIRST_RUN_LOOKBACK_MS);
   const opened = state.opened ?? {};
-  const running = claudeSessions(outputDir, 7, sessionsDir, now).filter((s) => s.running).length;
+  const sessions = claudeSessions(outputDir, 7, sessionsDir, now);
+  const running = sessions.filter((s) => s.running).length;
   const news = closedSessionNews(outputDir, sessionsDir, now, since);
   // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
   const withNews = new Set(news.map((n) => n.id));
@@ -95,7 +141,23 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
     opened[n.id] = why.join('\n');
     lines.push(`reopening "${n.title}" (#${n.id.slice(0, 4)}): ${why.slice(0, 2).join('; ')}`);
   }
-  writeFileSync(stateFile, JSON.stringify({ since, opened }, null, 2));
+  // A pinned project starts its workday by itself (after the news above, which may already have opened it).
+  const reopened = new Set(due.map((d) => d.news.id));
+  const day = projectsToStart(
+    sessions.map((s) => (reopened.has(s.id) ? { ...s, running: true } : s)),
+    state.days ?? {},
+    running + due.length,
+    new Date(now)
+  );
+  for (const id of day.ids) {
+    const s = sessions.find((x) => x.id === id)!;
+    const cwd = sessionCwd(id, sessionsDir);
+    if (!cwd) continue;
+    markWake(id, sessionsDir, now, 'day');
+    open(id, cwd, s.title);
+    lines.push(`starting the workday of project "${s.title}" (#${id.slice(0, 4)})`);
+  }
+  writeFileSync(stateFile, JSON.stringify({ since, opened, days: day.started }, null, 2));
   return lines;
 }
 

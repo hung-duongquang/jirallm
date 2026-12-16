@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { prItems } from './repoPrWatch.js';
 import { runItems } from './runWatch.js';
+import { feedItems } from './feedWatch.js';
 
 export const RETIRE_AFTER_MS = 3600_000;
 const RETIRED_FILE = '.retired.json';
@@ -83,6 +84,8 @@ export function itemsNamed(target: string): string[] {
   }
   const links = [...prItems(target), ...runItems(target)];
   if (links.length) return links;
+  const feeds = feedItems(target);
+  if (feeds.length) return feeds;
   const pr = /^(?:pr\s*)?#?(\d+)$/i.exec(target.trim());
   if (pr) return [`pr/${pr[1]}`, `pr/*/${pr[1]}`];
   return [target.trim()];
@@ -144,7 +147,7 @@ export function itemsToFollow(target: string): string[] {
   const named = itemsNamed(target);
   if (named[0]?.startsWith('slack/')) return [named[0]];
   if (named[0]?.startsWith('pr/') && named[1]?.startsWith('pr/*/')) return [named[0]];
-  return named.filter((i) => /^(slack|below|pr|run|confluence)\/[\w./-]+$/i.test(i));
+  return named.filter((i) => /^(slack|below|pr|run|confluence|feed|repo)\/[\w./-]+$/i.test(i));
 }
 
 /** Adds items to the session's follows; returns those that were new. */

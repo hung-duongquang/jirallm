@@ -31,8 +31,12 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
     if (s.running) continue;
     // A pinned project (`jirallm pin`) has no ticket to act on: it comes back for its open to-do, after
     // the ticket work (a question or request its last answer left for the user).
+    // News on what it follows (a comment on its article, a new issue in its repo) brings it back too.
     if (s.project) {
-      if (s.asks) ranked.push({ id: s.id, title: s.title || 'project', score: 20, why: [`project to-do: ${short(s.asks.text)}`], wake: false, claims: [], at: s.lastActivity });
+      const why = s.asks ? [`project to-do: ${short(s.asks.text)}`] : [];
+      const news = [...new Set(waitingLines(outputDir, s.id, s.keys, since).filter((l) => ACTIONABLE.test(l)).map(tidy))];
+      why.push(...news.slice(0, 2).map((l) => short(l)));
+      if (why.length) ranked.push({ id: s.id, title: s.title || 'project', score: news.length ? 30 + Math.min(news.length, 5) : 20, why, wake: news.length > 0, claims: [], at: s.lastActivity });
       continue;
     }
     if (s.triage && s.triage.verdict !== 'act' && s.triage.verdict !== 'working') continue;

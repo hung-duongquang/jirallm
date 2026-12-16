@@ -652,20 +652,30 @@ program
 
 program
   .command('follow <targets...>')
-  .description('Make a Claude Code session follow a Slack thread, a PR or an Actions run itself (new replies, CI and reviews are pushed to it). For the one thread below a link that is still on topic: follow it, then `unfollow below/<dir>`')
+  .description('Make a Claude Code session follow a Slack thread, a PR or an Actions run itself (new replies, CI and reviews are pushed to it), or for a pinned project a public feed: a dev.to article, a Hacker News item, a Reddit post or a GitHub repo link (new comments, issues, and now and then points or stars). For the one thread below a link that is still on topic: follow it, then `unfollow below/<dir>`')
   .option('--session <id>', 'Claude Code session (default: $CLAUDE_CODE_SESSION_ID)')
   .option('--output-dir <dir>', 'Export folder of the workspace', 'jira-export')
   .action(async (targets: string[], opts: { session?: string; outputDir?: string }) => {
     await runFollow(targets, opts);
   })
-  .addHelpText('after', '\nExamples:\n  $ jirallm follow https://ws.slack.com/archives/C1/p1700000000000001\n  $ jirallm follow "PR #3270" https://github.com/o/r/actions/runs/44\n');
+  .addHelpText('after', '\nExamples:\n  $ jirallm follow https://ws.slack.com/archives/C1/p1700000000000001\n  $ jirallm follow "PR #3270" https://github.com/o/r/actions/runs/44\n  $ jirallm follow https://news.ycombinator.com/item?id=123 https://github.com/me/sample\n');
 
 program
   .command('pin [session]')
-  .description('Pin a Claude Code session as a long-running project (no ticket, worked on over days): watch --auto-close leaves it open, and "Get back to work" resumes it when its last answer left you a to-do, after the ticket work')
+  .description(
+    'Pin a Claude Code session as a long-running project (no ticket, worked on over days): watch --auto-close leaves it open, watch --auto-reopen starts it each workday and on news of what it follows (`jirallm follow` a dev.to article, HN or Reddit post, or GitHub repo), and "Get back to work" resumes it for a to-do or news, after the ticket work. With --folder: make a folder outside the workspace a project folder (its own CLAUDE.md and memory, no Jira context); sessions started there are pinned and served by this workspace\'s watch'
+  )
   .option('--off', 'Unpin it')
-  .action(async (session: string | undefined, opts: { off?: boolean }) => {
+  .option('--folder <dir>', 'Make <dir> a project folder of this workspace instead of pinning a session')
+  .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
+  .action(async (session: string | undefined, opts: { off?: boolean; folder?: string; workspace?: string }) => {
     try {
+      if (opts.folder) {
+        const { makeProjectFolder } = await import('./commands/sessions.js');
+        const file = makeProjectFolder(opts.folder, opts.workspace ?? process.cwd());
+        console.log(`Project folder marker written: ${file}. Start Claude there (cd into it, then claude): the session is pinned and gets jirallm's notifications.`);
+        return;
+      }
       const id = session ?? process.env.CLAUDE_CODE_SESSION_ID;
       if (!id) throw new Error('Which session? Pass its id, or run it inside the session.');
       const { pinSession } = await import('./commands/sessions.js');
