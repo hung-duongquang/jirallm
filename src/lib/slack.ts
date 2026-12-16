@@ -375,16 +375,25 @@ export class SlackClient {
    * never notifies; a reminder does, so it reaches the phone's Slack app.
    */
   async remindSelf(text: string, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<string[]> {
-    const due = Math.floor(this.now() / 1000) + 5;
+    const start = Math.floor(this.now() / 1000);
+    const due = start + 5;
     await this.call('reminders.add', { text, time: String(due) });
     // A fired reminder is gone from reminders.*; what stays is its item in Slack's "Later" list
     // (saved.*) until someone completes it. Returns those items' ids once it has fired.
     await sleep(15_000);
     const { saved_items: items = [] } = await this.call<{
-      saved_items?: { item_id: string; item_type: string; date_due?: number; date_completed?: number }[];
+      saved_items?: { item_id: string; item_type: string; date_due?: number; date_created?: number; date_completed?: number }[];
     }>('saved.list', { limit: '50' });
+    // Once fired, Slack sets date_due to 0: then its creation time (this call, give or take clock skew)
+    // finds it. Matching only date_due lost every fired item, so answering never completed them
+    // (2026-12-16, the reminder stayed in To-do after the user had answered).
     return items
-      .filter((item) => item.item_type === 'reminder' && item.date_due === due && !item.date_completed)
+      .filter(
+        (item) =>
+          item.item_type === 'reminder' &&
+          !item.date_completed &&
+          (item.date_due === due || (!item.date_due && Math.abs((item.date_created ?? 0) - start) <= 10))
+      )
       .map((item) => item.item_id);
   }
 

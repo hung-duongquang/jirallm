@@ -432,4 +432,17 @@ describe('SlackClient.remindSelf', () => {
       'saved.update item_id=Sa1&item_type=reminder&mark=completed',
     ]);
   });
+
+  it('finds a fired reminder, whose date_due Slack has set to 0, by its creation time', async () => {
+    const fetchImpl = (async (url: string) => {
+      const items = [
+        { item_id: 'Sa1', item_type: 'reminder', date_due: 0, date_created: 999, date_completed: 0 },
+        { item_id: 'Sa2', item_type: 'reminder', date_due: 0, date_created: 900, date_completed: 0 },
+        { item_id: 'Sa3', item_type: 'reminder', date_due: 0, date_created: 1000, date_completed: 1010 },
+      ];
+      return new Response(JSON.stringify({ ok: true, saved_items: url.endsWith('saved.list') ? items : undefined }));
+    }) as unknown as typeof fetch;
+    const client = new SlackClient({ token: 'xoxp-1' }, fetchImpl, undefined, () => 1_000_000);
+    expect(await client.remindSelf('hi', async () => {})).toEqual(['Sa1']);
+  });
 });
