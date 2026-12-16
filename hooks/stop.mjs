@@ -97,7 +97,9 @@ export function questionOf(reply) {
     .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
     .replace(/`[^`]*`/g, ' ')
     .replace(/\s+/g, ' ');
-  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in))\b[^.!?\n]*/gi;
+  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|once you(?:'ve| have)? (?:run|signed in|logged in)|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
+  // "…; open Chrome and I'll check for replies" is the user's step before Claude can go on (2026-12-16: a
+  // project session waited on it, no notice).
   const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r));
   return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }

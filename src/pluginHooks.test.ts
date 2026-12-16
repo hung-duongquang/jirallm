@@ -227,6 +227,23 @@ describe('monitor', () => {
   }, 20_000);
 });
 
+describe('resume without a keys file', () => {
+  it('takes the tickets from the user prompts again, not from compaction summaries', () => {
+    const { project, sessions, env } = workspace();
+    mkdirSync(path.join(project, 'jira-export', 'zod-2'), { recursive: true });
+    const transcript = path.join(project, 't.jsonl');
+    writeFileSync(
+      transcript,
+      [
+        { type: 'user', message: { content: 'work on ZOD-1 please' } },
+        { type: 'user', isCompactSummary: true, message: { content: 'This session is being continued… other sessions handle ZOD-2' } },
+      ].map((e) => JSON.stringify(e)).join('\n') + '\n'
+    );
+    spawnSync(process.execPath, ['hooks/session-start.mjs'], { env, input: JSON.stringify({ session_id: 'r1', source: 'resume', transcript_path: transcript }), encoding: 'utf8', timeout: 20000 });
+    expect(readFileSync(path.join(sessions, 'r1.keys'), 'utf8')).toBe('ZOD-1');
+  });
+});
+
 describe('Claude Desktop (runs hooks, starts no plugin monitors)', () => {
   const sessionStart = (env: NodeJS.ProcessEnv) =>
     spawnSync(process.execPath, ['hooks/session-start.mjs'], {

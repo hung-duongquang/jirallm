@@ -65,6 +65,12 @@ describe('stop hook: a session waiting on the user', () => {
     expect(remind('In Progress', 'Released. ZOD-1 (#5b79) is the one that needs you.', false)).toBe('');
   });
 
+  it('a step for the user before Claude goes on ("open Chrome and I\'ll check") waits for them', () => {
+    expect(run("Nothing here needs you. I couldn't do this morning's Gmail check because the Chrome extension isn't connected; open Chrome and I'll check for replies and bounces.", 'go'))
+      .toBe("I couldn't do this morning's Gmail check because the Chrome extension isn't connected; open Chrome and I'll check for replies and bounces");
+    expect(run("Done. I'll open Chrome and I'll check the replies tomorrow.", 'go')).toBeUndefined();
+  });
+
   it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
     const reply = 'The simulator is live.\n\n**Next:**\n- Interactive simulators for the duplicate-message article.\n- Vietnamese versions for Viblo.';
     expect(run(reply, 'next', undefined, true)).toBe('Next: Interactive simulators for the duplicate-message article.');

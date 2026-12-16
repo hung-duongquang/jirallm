@@ -67,6 +67,10 @@ function restoreSessionKeys() {
       } catch {
         continue;
       }
+      // A compaction summary is written as a user entry, but it is Claude's account of the conversation: it
+      // names every ticket the session was told about (a side project took 7 ticket keys from its summaries
+      // and was reopened for their news, 2026-12-16). Meta entries are not the user's either.
+      if (entry.isCompactSummary || entry.isMeta) continue;
       const content = entry.message?.content;
       const text = typeof content === 'string' ? content : Array.isArray(content) && !content.some((c) => c.type === 'tool_result') ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : '';
       // Hook output injected into prompts names other tickets too, and so does a background task's
