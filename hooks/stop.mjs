@@ -159,7 +159,7 @@ const SESSION_ID = /^[\w-]{1,100}$/;
  * brings its terminal up. With many sessions open, the user could not tell which one was waiting for them
  * (2026-12-10). The prompt hook removes `.asks` when the user writes in the session.
  */
-function noteQuestion() {
+function noteQuestion(started = '') {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
   if (!id) return;
   const file = path.join(sessionsDir, `${id}.asks`);
@@ -178,6 +178,17 @@ function noteQuestion() {
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
   // says itself there is nothing for the user (then the banner and the phone reminder go too).
   if (!question) {
+    // `jirallm pin --every-stop`: a turn the user or a timer started (not a change report) notifies when it
+    // ends, a plain toast with its first sentence; nothing waits, so no .asks (2026-12-16, the side-income work).
+    if (started && !/^\s*<task-notification>/.test(started) && existsSync(path.join(sessionsDir, `${id}.everystop`))) {
+      const reply = String(input.last_assistant_message ?? '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
+      const first = reply.split(/(?<=[.!?])\s/)[0].slice(0, 160);
+      if (first) {
+        const title = (shownTitle(sessionsDir, id) || id.slice(0, 8)).replace(/\s+·\s+(#[0-9a-f]{2,4})$/i, '');
+        const clean = (s) => s.replace(/["%^&|<>`]/g, '').slice(0, 220);
+        jirallmDetached(['notify', clean(`✅ #${id.slice(0, 4)} ${title.slice(0, 50)}: done, ${first}`), '--session', id, '--phone']);
+      }
+    }
     if (!NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
     try {
       const old = JSON.parse(readFileSync(file, 'utf8'));
@@ -221,7 +232,8 @@ try {
   let from = entries.length - 1;
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
   try {
-    noteQuestion();
+    const start = entries[from]?.message?.content;
+    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ');
   } catch {
     // A notice is a bonus.
   }

@@ -125,3 +125,37 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run('Mathijs confirmed it. You don\'t need to do anything for now.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
   });
 });
+
+describe('stop hook: jirallm pin --every-stop', () => {
+  /** The notify call a stop makes, captured by a fake jirallm on PATH; '' when none. */
+  function notified(reply: string, opener: string, everyStop: boolean): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
+    const project = path.join(root, 'project');
+    const temp = path.join(root, 'temp');
+    const sessions = path.join(temp, 'jirallm-sessions');
+    const bin = path.join(root, 'bin');
+    mkdirSync(path.join(project, 'jira-export'), { recursive: true });
+    mkdirSync(sessions, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const out = path.join(root, 'notified.txt');
+    if (process.platform === 'win32') writeFileSync(path.join(bin, 'jirallm.cmd'), `@echo %* > "${out}"\r\n`);
+    else writeFileSync(path.join(bin, 'jirallm'), `#!/bin/sh\necho "$@" > "${out}"\n`, { mode: 0o755 });
+    if (everyStop) writeFileSync(path.join(sessions, 's1.everystop'), 'x');
+    const transcript = path.join(root, 't.jsonl');
+    writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    const sys = process.env.SystemRoot ? `${path.join(process.env.SystemRoot, 'System32')}${path.delimiter}` : '/bin:/usr/bin:';
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: `${bin}${path.delimiter}${sys}` };
+    spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 });
+    for (let i = 0; i < 15 && !existsSync(out); i++) spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},100)']);
+    return existsSync(out) ? readFileSync(out, 'utf8') : '';
+  }
+
+  it('notifies when a turn the user started ends, even without a question', () => {
+    expect(notified('Posted the article. The link is in README.', 'post it', true)).toMatch(/notify .*done, Posted the article\..*--phone/);
+  }, 30_000);
+
+  it('stays quiet for a change report turn, and for a session without the mark', () => {
+    expect(notified('Nothing new in the feed.', '<task-notification>x</task-notification>', true)).toBe('');
+    expect(notified('Posted the article.', 'post it', false)).toBe('');
+  }, 60_000);
+});

@@ -665,10 +665,11 @@ program
   .description(
     'Pin a Claude Code session as a long-running project (no ticket, worked on over days): watch --auto-close leaves it open, watch --auto-reopen starts it each workday and on news of what it follows (`jirallm follow` a dev.to article, HN or Reddit post, or GitHub repo), and "Get back to work" resumes it for a to-do or news, after the ticket work. With --folder: make a folder outside the workspace a project folder (its own CLAUDE.md and memory, no Jira context); sessions started there are pinned and served by this workspace\'s watch'
   )
-  .option('--off', 'Unpin it')
+  .option('--off', 'Unpin it (with --every-stop: only stop those notices)')
+  .option('--every-stop', 'Also notify each time a turn you or a timer started ends, not only when it asks you something (a session you work with around the clock)')
   .option('--folder <dir>', 'Make <dir> a project folder of this workspace instead of pinning a session')
   .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
-  .action(async (session: string | undefined, opts: { off?: boolean; folder?: string; workspace?: string }) => {
+  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string }) => {
     try {
       if (opts.folder) {
         const { makeProjectFolder } = await import('./commands/sessions.js');
@@ -678,7 +679,13 @@ program
       }
       const id = session ?? process.env.CLAUDE_CODE_SESSION_ID;
       if (!id) throw new Error('Which session? Pass its id, or run it inside the session.');
-      const { pinSession } = await import('./commands/sessions.js');
+      const { pinSession, setEveryStop } = await import('./commands/sessions.js');
+      if (opts.everyStop) {
+        if (!opts.off) pinSession(id, true);
+        console.log(setEveryStop(id, !opts.off) ? `Pinned ${id}; it notifies you each time it stops.` : `${id} notifies only when it asks you something again.`);
+        return;
+      }
+      if (opts.off) setEveryStop(id, false);
       console.log(pinSession(id, !opts.off) ? `Pinned ${id} as a project.` : `Unpinned ${id}.`);
     } catch (err) {
       exitOnError(err);

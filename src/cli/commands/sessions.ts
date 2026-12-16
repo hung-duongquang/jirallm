@@ -234,6 +234,19 @@ export function pinSession(id: string, on = true, sessionsDir = path.join(os.tmp
   return on;
 }
 
+/**
+ * A session the user works with around the clock (`jirallm pin --every-stop`): every turn the user or a
+ * timer started notifies when it ends, not only one that asks (`<id>.everystop`, read by the stop hook).
+ */
+export function setEveryStop(id: string, on = true, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): boolean {
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`Not a session id: ${id}`);
+  mkdirSync(sessionsDir, { recursive: true });
+  const file = path.join(sessionsDir, `${id}.everystop`);
+  if (on) writeFileSync(file, new Date().toISOString());
+  else rmSync(file, { force: true });
+  return on;
+}
+
 /** Marks a session deleted from the sessions view; its SessionStart hook removes it on a resume. */
 const hiddenFile = (id: string, sessionsDir: string) => path.join(sessionsDir, `${id}.hidden`);
 
