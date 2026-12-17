@@ -1270,7 +1270,7 @@ function renderTags() {
         ? `<span class="read" title="This session has the thread (${esc(t.handler.via)}); ${t.handler.running ? 'it runs now' : 'it is closed: Go to session resumes it'}">→ ${esc((t.handler.title || '').replace(/\s+·\s+#[0-9a-f]{2,4}$/i, '').slice(0, 50))} #${esc(t.handler.id.slice(0, 4))}${t.handler.running ? '' : ' (closed)'}</span>`
         : t.routedTo ? `<span class="read" title="Handed to the running session that works on this ticket; it follows the thread">→ ${esc(t.routedTo.key)} session</span>` : t.handledAt ? `<span class="read" title="A Claude session was started on it">✓ handled</span>` : ''}
       <a href="${esc(t.url)}" target="_blank" rel="noopener">Slack</a>
-      <button class="tag-dismiss" data-tag="${esc(t.dir)}" title="Remove it from this list">Dismiss</button>
+      <button class="tag-dismiss" data-tag="${esc(t.dir)}" title="Done with this thread: off the list, no session follows it or is opened on a later tag in it">Dismiss</button>
       ${t.handler ? `<a class="primary" href="vscode://jirallm.jirallm-sessions/focus?id=${encodeURIComponent(t.handler.id)}" title="Brings the session that has this thread to the front (resumes it when closed)">Go to session</a>` : ''}
       <button class="${t.handler ? '' : 'primary '}tag-handle" data-tag="${esc(t.dir)}" title="Starts a new Claude session on this thread (jirallm slack:handle): Claude reads it and tells you what is asked; it asks before writing anything${t.handler ? '. A session has it already: Go to session continues there' : ''}">${t.handledAt || t.handler ? 'Handle again' : 'Handle in Claude'}</button>
     </li>`).join('');

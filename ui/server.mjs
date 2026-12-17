@@ -502,8 +502,9 @@ async function handle(req, res) {
       }
       case 'POST /api/slack-tags/dismiss': {
         const body = await readJsonBody(req);
-        if (!lib.markTag(resolveOutputDir(body.dir), body.tag, 'dismissed')) throw new HttpError(404, 'No such Slack tag');
-        sendJson(res, 200, { ok: true });
+        // Done with the thread: no session follows it or is opened on a later tag in it (slackTags.ts dismissThread).
+        if (!lib.readTags(resolveOutputDir(body.dir)).tags.some((t) => t.dir === body.tag)) throw new HttpError(404, 'No such Slack tag');
+        sendJson(res, 200, { ok: true, ...lib.dismissThread(resolveOutputDir(body.dir), body.tag) });
         return;
       }
       case 'POST /api/sessions/reopen': {

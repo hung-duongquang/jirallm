@@ -83,7 +83,7 @@ export type { ExportedSharePointPage } from './lib/sharepoint.js';
 export { claudeSessions, pinSession, removeSession } from './cli/commands/sessions.js';
 export { kickStaleWatch, lastWatchRun, WATCH_STALE_MS } from './cli/commands/watchTask.js';
 export { forget, isRunning, markOpen, openInTerminal, refreshVsCodeTasks } from './cli/commands/resume.js';
-export { markTag, openHandleTerminal, readTags, type SlackTag } from './cli/commands/slackTags.js';
+export { dismissThread, markTag, openHandleTerminal, readTags, type SlackTag } from './cli/commands/slackTags.js';
 export { tagHandlers, type TagHandler } from './cli/commands/who.js';
 export { workQueue, SMART_MAX, type WorkItem } from './cli/commands/smartResume.js';
 export { markWake } from './cli/commands/autoReopen.js';

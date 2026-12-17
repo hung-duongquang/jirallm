@@ -23,6 +23,8 @@ import { claudeSessions } from './sessions.js';
 export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
 export const MAX_PER_ROUND = 2;
 export const MAX_RUNNING = 8;
+/** A session started this recently is not reopened: its first prompt is that news. */
+export const JUST_STARTED_MS = 10 * 60_000;
 const STATE = AUTO_REOPEN_STATE;
 /** On the first run, news of the last few hours counts (what the user just saw listed); older stays quiet. */
 const FIRST_RUN_LOOKBACK_MS = 12 * 3600_000;
@@ -128,7 +130,16 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
   const opened = state.opened ?? {};
   const sessions = claudeSessions(outputDir, 7, sessionsDir, now);
   const running = sessions.filter((s) => s.running).length;
-  const news = closedSessionNews(outputDir, sessionsDir, now, since);
+  // A session started minutes ago (the triage just opened it on a tag) has that news in its first prompt:
+  // reopening it typed a second prompt into it (2026-12-17, #2456).
+  const startedLately = (id: string) => {
+    try {
+      return now - statSync(path.join(sessionsDir, `${id}.start`)).mtimeMs < JUST_STARTED_MS;
+    } catch {
+      return false;
+    }
+  };
+  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id));
   // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
   const withNews = new Set(news.map((n) => n.id));
   for (const id of Object.keys(opened)) if (!withNews.has(id)) delete opened[id];

@@ -486,11 +486,12 @@ async function forMeChanges(outputDir: string, profile: ResolvedProfile): Promis
  */
 function surfaceTags(outputDir: string, tags: SlackTag[], autoHandle?: boolean): void {
   if (!autoHandle) return toastTags(outputDir, tags);
-  toastTags(outputDir, tags.filter((t) => t.routedTo));
+  // A tag in a thread the user dismissed: a toast like any mention, but no session.
+  toastTags(outputDir, tags.filter((t) => t.routedTo || t.muted));
   // Also recent tags nobody handled yet: one that came in while auto-handle was off (or just before it
   // was turned on, 2026-12-09) would otherwise wait for a click.
   // Not a thread a session was opened on: that one is the session's, triaged once.
-  const fresh = tags.filter((x) => !x.routedTo && !x.openedAt);
+  const fresh = tags.filter((x) => !x.routedTo && !x.openedAt && !x.muted);
   const pending = pendingTriage(readTags(outputDir).tags).filter((p) => !fresh.some((f) => f.dir === p.dir));
   for (const t of [...fresh, ...pending]) {
     updateTag(outputDir, t.dir, { triagingAt: new Date().toISOString() });

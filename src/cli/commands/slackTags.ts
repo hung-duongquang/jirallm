@@ -8,11 +8,11 @@
  * thread and waits for the user, who decides what is worth a session.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exportSlackThread, threadFrontmatter, type SlackClient, type SlackSearchMatch } from '../../lib/slack.js';
-import { extensionAvailable, focusUri, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
+import { closeUri, extensionAvailable, focusUri, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { follow } from './follows.js';
 import { isRunning, openJirallmWindow } from './resume.js';
 import { threadDirOf } from './slackMentions.js';
@@ -79,6 +79,8 @@ export type SlackTag = {
   /** When a session was started on it (`slack:handle`), or it was dismissed. */
   handledAt?: string;
   dismissed?: boolean;
+  /** The user dismissed the thread (`slack:dismiss`, the UI's Dismiss): a later tag in it is shown, never handled by a session. */
+  muted?: boolean;
   /** Replies by others in the thread since the tag (no new tag needed): `from`/`text` are then the newest. */
   replies?: number;
   repliedAt?: string;
@@ -218,6 +220,15 @@ export async function slackTagChanges(
       continue;
     }
     const tag: SlackTag = { dir, url: m.permalink, from, where, text, ts: m.ts };
+    // A thread the user dismissed: a new tag in it is listed and toasted, but no session takes it on by
+    // itself (one opened and was reopened for a VPN question the user had answered in Slack, 2026-12-17).
+    if (state.tags.find((t) => t.dir === dir)?.muted) {
+      tag.muted = true;
+      tag.handledAt = new Date(now).toISOString();
+      state.tags = [tag, ...state.tags.filter((t) => t.dir !== dir)];
+      changes.push({ line: `${item}: ${from} tagged you in ${where}: "${text}" (a thread you dismissed: no session takes it)`, url: m.permalink, tag });
+      continue;
+    }
     // The session that already works on the ticket takes it: it follows the thread from now, so this
     // line (and every later reply) reaches it. Anything less certain stays in the inbox.
     const threadFile = path.join(outputDir, 'slack', dir, 'thread.md');
@@ -258,11 +269,20 @@ export function bumpTagsOnReplies(
   if (!state.tags.length) return [];
   const followed = followedByRunning(opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions'));
   const bumped: SlackTag[] = [];
+  let answered = false;
   for (const line of lines) {
     const m = /^slack\/([\w-]+): (\d+) new repl(?:y|ies)\b/.exec(line);
-    if (!m || line.includes(' (all by me)')) continue;
+    if (!m) continue;
     const [, dir, n] = m;
     const tag = state.tags.find((t) => t.dir === dir);
+    // The user answered in the thread themselves: the tag is handled, so the triage opens no session on it.
+    if (line.includes(' (all by me)')) {
+      if (tag && !tag.handledAt && !tag.openedAt) {
+        tag.handledAt = new Date(opts.now ?? Date.now()).toISOString();
+        answered = true;
+      }
+      continue;
+    }
     // A session was opened on it: its replies are that session's (it follows the thread once it starts;
     // before that, a reply here opened a second and a third session on the same thread, 2026-12-10).
     if (!tag || followed.has(`slack/${dir}`) || tag.openedAt) continue;
@@ -283,8 +303,69 @@ export function bumpTagsOnReplies(
     state.tags = [tag, ...state.tags.filter((t) => t !== tag)];
     bumped.push(tag);
   }
-  if (bumped.length) writeTags(outputDir, state);
+  if (bumped.length || answered) writeTags(outputDir, state);
   return bumped;
+}
+
+/**
+ * `jirallm slack:dismiss` and the UI's Dismiss: the user is done with a thread (answered it in Slack, or it
+ * is chat). The tag leaves the inbox, a later tag in the thread opens no session (`muted`), and no session
+ * follows the thread any more, so its replies neither reach nor reopen one. A session that existed only for
+ * the thread (no tickets, nothing else followed) is marked done, not reopened, and closed when it runs.
+ * Dismiss once hid the tag and nothing more: the session opened on it got a second prompt (2026-12-17).
+ */
+export function dismissThread(
+  outputDir: string,
+  dir: string,
+  opts: { sessionsDir?: string; now?: number; close?: (id: string) => void } = {}
+): { unfollowed: string[]; closed: string[] } {
+  if (!SLACK_DIR.test(dir)) throw new Error(`Not a Slack thread folder: ${dir}`);
+  const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+  const stamp = new Date(opts.now ?? Date.now()).toISOString();
+  const state = readTags(outputDir);
+  const tag = state.tags.find((t) => t.dir === dir);
+  if (tag) {
+    Object.assign(tag, { dismissed: true, muted: true, handledAt: tag.handledAt ?? stamp });
+    delete tag.triagingAt;
+    writeTags(outputDir, state);
+  }
+  const items = new Set([`slack/${dir}`, `below/${dir}`]);
+  const unfollowed: string[] = [];
+  const closed: string[] = [];
+  const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []);
+  for (const f of existsSync(sessionsDir) ? readdirSync(sessionsDir) : []) {
+    if (!f.endsWith('.follow')) continue;
+    const id = f.slice(0, -'.follow'.length);
+    const all = lines(path.join(sessionsDir, f));
+    const keep = all.filter((l) => !items.has(l.toLowerCase()));
+    if (keep.length === all.length) continue;
+    writeFileSync(path.join(sessionsDir, f), keep.join('\n'));
+    unfollowed.push(id);
+    if (keep.length || lines(path.join(sessionsDir, `${id}.keys`)).length || existsSync(path.join(sessionsDir, `${id}.project`))) continue;
+    rmSync(path.join(sessionsDir, `${id}.open`), { force: true });
+    writeFileSync(path.join(sessionsDir, `${id}.finished`), stamp);
+    if (isRunning(id, sessionsDir)) {
+      (opts.close ?? ((x: string) => extensionAvailable() && openUri(closeUri(x))))(id);
+      closed.push(id);
+    }
+  }
+  return { unfollowed, closed };
+}
+
+/** `jirallm slack:dismiss <link or folder>`. */
+export function runSlackDismiss(target: string, opts: { outputDir?: string } = {}): string {
+  const outputDir = path.resolve(opts.outputDir ?? './jira-export');
+  let dir = target.trim();
+  if (!SLACK_DIR.test(dir)) dir = threadDirOf(dir);
+  const { unfollowed, closed } = dismissThread(outputDir, dir);
+  const tag = (id: string) => `#${id.slice(0, 4)}`;
+  return [
+    `Dismissed slack/${dir}: no session takes it on by itself, also not on a later tag in it.`,
+    unfollowed.length ? `No longer followed by ${unfollowed.map(tag).join(', ')}.` : '',
+    closed.length ? `Closing ${closed.map(tag).join(', ')} (it was there only for this thread).` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** Tags in the inbox nobody took yet (not handed over, handled, dismissed or being triaged), from the last 2 hours. */

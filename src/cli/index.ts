@@ -1991,6 +1991,20 @@ program
   });
 
 program
+  .command('slack:dismiss <thread>')
+  .description('Done with a Slack thread that tags you (answered it in Slack, or it is chat): it leaves the inbox, no session follows it any more, a session that was there only for it is closed, and a later tag in it opens no session (it still shows). The same as Dismiss in jirallm ui')
+  .option('--output-dir <path>', 'Export directory', './jira-export')
+  .action(async (thread: string, opts: { outputDir?: string }) => {
+    try {
+      const { runSlackDismiss } = await import('./commands/slackTags.js');
+      console.log(runSlackDismiss(thread, opts));
+    } catch (err) {
+      exitOnError(err);
+    }
+  })
+  .addHelpText('after', '\nExamples:\n  $ jirallm slack:dismiss https://ws.slack.com/archives/C1/p1700000000000002?thread_ts=1700000000.000001\n  $ jirallm slack:dismiss c1-1700000000000001\n');
+
+program
   .command('ticket:handle <key>')
   .description('Start a new Claude session on a Jira ticket just assigned to you: it exports and reads the ticket, says what is asked and how it would approach it, and waits (the "Start in Claude" of `watch --for-me`\'s toast)')
   .option('--output-dir <path>', 'Export directory', './jira-export')

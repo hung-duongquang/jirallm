@@ -229,3 +229,51 @@ describe('pendingTriage', () => {
     expect(pendingTriage(tags, now).map((t) => t.dir)).toEqual(['fresh', 'old-but-replied']);
   });
 });
+
+describe('slack:dismiss', () => {
+  it('unfollows the thread everywhere, closes a session that was there only for it, and keeps a later tag from opening one', async () => {
+    const { mkdtempSync: mk, writeFileSync: wf, readFileSync: rf, existsSync: ex, mkdirSync: md } = await import('node:fs');
+    const { tmpdir: td } = await import('node:os');
+    const p = (await import('node:path')).default;
+    const { dismissThread, readTags: rt, bumpTagsOnReplies: bump } = await import('./slackTags.js');
+    const root = mk(p.join(td(), 'jl-dismiss-'));
+    const out = p.join(root, 'jira-export');
+    const sessions = p.join(root, 'sessions');
+    md(out, { recursive: true });
+    md(sessions, { recursive: true });
+    const dir = 'c1-1700000000000001';
+    wf(p.join(out, '.slack-tags.json'), JSON.stringify({ tags: [{ dir, url: 'u', from: 'Linh', where: 'a group DM', text: 'vpn?', ts: '1700000000.000009', openedAt: 'x' }] }));
+    wf(p.join(sessions, 'only.follow'), `slack/${dir}`);
+    wf(p.join(sessions, 'only.open'), 'x');
+    wf(p.join(sessions, 'work.follow'), `pr/o/r/1\nslack/${dir}\nbelow/${dir}`);
+    wf(p.join(sessions, 'other.follow'), 'slack/c1-1700000000000002');
+    const closed: string[] = [];
+    const r = dismissThread(out, dir, { sessionsDir: sessions, close: (id) => closed.push(id) });
+    expect(r.unfollowed.sort()).toEqual(['only', 'work']);
+    expect(rf(p.join(sessions, 'work.follow'), 'utf8')).toBe('pr/o/r/1');
+    expect(rf(p.join(sessions, 'other.follow'), 'utf8')).toBe('slack/c1-1700000000000002');
+    expect(ex(p.join(sessions, 'only.open'))).toBe(false);
+    expect(ex(p.join(sessions, 'only.finished'))).toBe(true);
+    expect(closed).toEqual([]); // not running in this test
+    const tag = rt(out).tags[0]!;
+    expect(tag.dismissed && tag.muted).toBe(true);
+    // Replies by others do not bring it back.
+    expect(bump(out, [`slack/${dir}: 1 new reply in "x" — new: Linh: "ok"`], { sessionsDir: sessions })).toEqual([]);
+  });
+
+  it('counts the user\'s own reply in a tagged thread as handled, so the triage opens no session', async () => {
+    const { mkdtempSync: mk, writeFileSync: wf, mkdirSync: md } = await import('node:fs');
+    const { tmpdir: td } = await import('node:os');
+    const p = (await import('node:path')).default;
+    const { readTags: rt, bumpTagsOnReplies: bump, pendingTriage: pt } = await import('./slackTags.js');
+    const root = mk(p.join(td(), 'jl-dismiss-'));
+    const out = p.join(root, 'jira-export');
+    md(out, { recursive: true });
+    const now = Date.now();
+    const dir = 'c1-1700000000000003';
+    wf(p.join(out, '.slack-tags.json'), JSON.stringify({ tags: [{ dir, url: 'u', from: 'Linh', where: 'a group DM', text: 'vpn?', ts: String(now / 1000) }] }));
+    expect(pt(rt(out).tags, now)).toHaveLength(1);
+    bump(out, [`slack/${dir}: 1 new reply (all by me) in "x" — new: Hung: "done"`], { sessionsDir: p.join(root, 's'), now });
+    expect(pt(rt(out).tags, now)).toHaveLength(0);
+  });
+});
