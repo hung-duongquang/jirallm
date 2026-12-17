@@ -36,7 +36,14 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
       const why = s.asks ? [`project to-do: ${short(s.asks.text)}`] : [];
       const news = [...new Set(waitingLines(outputDir, s.id, s.keys, since).filter((l) => ACTIONABLE.test(l)).map(tidy))];
       why.push(...news.slice(0, 2).map((l) => short(l)));
-      if (why.length) ranked.push({ id: s.id, title: s.title || 'project', score: news.length ? 30 + Math.min(news.length, 5) : 20, why, wake: news.length > 0, claims: [], at: s.lastActivity });
+      // Like any session: one that was working when the machine went down comes back too (2026-12-17, the
+      // side-income project worked through the night, was cut off by a reboot and was not resumed).
+      let score = news.length ? 30 + Math.min(news.length, 5) : why.length ? 20 : 0;
+      if (!score && ((s.midTurn && now - Date.parse(s.lastActivity) < MID_TURN_DAY_MS) || (s.lastOpen && s.triage?.verdict === 'working'))) {
+        score = 10;
+        why.push(s.midTurn ? 'project cut off mid-turn' : 'project open when you stopped, in progress');
+      }
+      if (score) ranked.push({ id: s.id, title: s.title || 'project', score, why, wake: news.length > 0, claims: [], at: s.lastActivity });
       continue;
     }
     if (s.triage && s.triage.verdict !== 'act' && s.triage.verdict !== 'working') continue;

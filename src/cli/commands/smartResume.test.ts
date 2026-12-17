@@ -73,6 +73,18 @@ describe('smart resume (get back to work)', () => {
     expect(q[1].why[0]).toMatch(/^project to-do: Your 4 drafts/);
   });
 
+  it('brings a pinned project back that was working when the machine went down', () => {
+    const w = workspace();
+    const working = { verdict: 'working', why: 'no ticket, last prompt 3 h ago' } as const;
+    const q = workQueue(w.outputDir, [
+      session('night-shift', [], { project: true, triage: working, lastOpen: true }),
+      session('cut', [], { project: true, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }),
+      session('closed-earlier', [], { project: true, triage: working }),
+    ], 4, NOW);
+    expect(q.map((x) => x.id).sort()).toEqual(['cut', 'night-shift']);
+    expect(q.find((x) => x.id === 'night-shift')!.why[0]).toMatch(/open when you stopped/);
+  });
+
   it('brings a pinned project back for news on what it follows, before a mere to-do', () => {
     const w = workspace();
     w.log(NOW - 3600_000, ['feed/hn/7: 1 new comment on "Show HN" — a: "how?"', 'feed/hn/8: points 1 → 9 on "Other"']);
