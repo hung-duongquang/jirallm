@@ -23,12 +23,40 @@ export function newSessionUri(token: string, cwd: string): string {
   return `vscode://${EXTENSION_ID}/new?${new URLSearchParams({ token, cwd }).toString()}`;
 }
 
-/** Saves the prompt under a fresh token; returns the token. */
-export function savePrompt(prompt: string, dir = newPromptsDir()): string {
+/** How the new session starts besides its prompt: a set session id and name (a project handoff, handoff.ts). */
+export type StartArgs = { sessionId?: string; name?: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Saves the prompt (and start args) under a fresh token; returns the token. */
+export function savePrompt(prompt: string, dir = newPromptsDir(), args: StartArgs = {}): string {
   const token = randomBytes(8).toString('hex');
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, `${token}.txt`), prompt);
+  if (args.sessionId || args.name) writeFileSync(path.join(dir, `${token}.json`), JSON.stringify(args));
   return token;
+}
+
+/** The saved start args for a token, removed once read: only a valid session id and a plain name pass. */
+export function takeArgs(token: string, dir = newPromptsDir()): StartArgs {
+  if (!NEW_TOKEN.test(token)) throw new Error(`Not a jirallm new token: ${token}`);
+  const file = path.join(dir, `${token}.json`);
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as StartArgs;
+    const out: StartArgs = {};
+    if (typeof raw.sessionId === 'string' && UUID.test(raw.sessionId)) out.sessionId = raw.sessionId;
+    if (typeof raw.name === 'string' && raw.name.trim()) out.name = raw.name.replace(/[\r\n"]/g, ' ').trim().slice(0, 100);
+    return out;
+  } catch {
+    return {};
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+/** claude's arguments for a start: --session-id, --name, then the prompt. */
+export function claudeArgs(prompt: string, args: StartArgs): string[] {
+  return [...(args.sessionId ? ['--session-id', args.sessionId] : []), ...(args.name ? ['--name', args.name] : []), ...(prompt ? [prompt] : [])];
 }
 
 /** The saved prompt for a token, removed once read ('' when there is none). */
@@ -62,9 +90,10 @@ export function runNew(words: string[], opts: NewOptions = {}): string {
 /** `jirallm new --start <token>` (in the new terminal): claude with the saved prompt, in the workspace. */
 export async function runNewStart(token: string, opts: NewOptions = {}): Promise<void> {
   const prompt = takePrompt(token);
+  const args = takeArgs(token);
   const workspace = path.dirname(path.resolve(opts.outputDir ?? './jira-export'));
   process.on('SIGINT', () => {});
-  const child = spawn('claude', prompt ? [prompt] : [], { cwd: workspace, stdio: 'inherit' });
+  const child = spawn('claude', claudeArgs(prompt, args), { cwd: workspace, stdio: 'inherit' });
   await new Promise<void>((resolve) => {
     child.on('exit', (code) => {
       process.exitCode = code ?? 0;

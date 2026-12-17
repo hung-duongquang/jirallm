@@ -4,7 +4,7 @@
 // keeping with `jirallm note`. Stateless: it reads only the current turn (from the last user prompt)
 // out of the transcript, and stays quiet while Claude is already continuing for a stop hook.
 // It also writes the read receipt for jirallm change deliveries (receipt.mjs), with Claude's reply line.
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { jirallmDetached, outputDir } from './changes.mjs';
@@ -213,6 +213,7 @@ function noteQuestion(started = '', pending = []) {
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
   // says itself there is nothing for the user (then the banner and the phone reminder go too).
   if (!question) {
+    noteQuestion.asked = '';
     // `jirallm pin --every-stop`: a turn the user or a timer started (not a change report) notifies when it
     // ends, a plain toast with its first sentence; nothing waits, so no .asks (2026-12-16, the side-income work).
     // A turn that ends to wait for its own background agent or command is not done: the notice comes once the
@@ -261,16 +262,90 @@ function noteQuestion(started = '', pending = []) {
   jirallmDetached(['notify', clean(`❓ ${tag} ${title.slice(0, 50)}: asks ${short}`), '--session', id, '--phone']);
 }
 
+/**
+ * A pinned project in its own folder (`jirallm pin --folder`) whose conversation grew past HANDOFF_TOKENS
+ * hands off to a fresh session (handoff.ts): every step re-reads the whole conversation, ~977M tokens in two
+ * days for the side-income session (2026-12-17). At the end of a turn that waits on nobody, Claude is asked
+ * once to bring HANDOFF.md up to date; the stop after that, with HANDOFF.md newer than the ask, runs
+ * `jirallm handoff`. JIRALLM_HANDOFF_TOKENS sets the size (0: never).
+ */
+const HANDOFF_TOKENS = Number(process.env.JIRALLM_HANDOFF_TOKENS ?? 150_000);
+const HANDOFF_RETRY_MS = 2 * 3600_000;
+
+/** The context of the last model call: what the next one re-reads. */
+export function contextTokens(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const u = entries[i]?.type === 'assistant' ? entries[i].message?.usage : undefined;
+    if (u) return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+  }
+  return 0;
+}
+
+/** The project folder the session runs in, or '' (a pinned session in the workspace has no HANDOFF.md of its own). */
+function projectCwd() {
+  const cwd = typeof input.cwd === 'string' ? input.cwd : '';
+  return cwd && existsSync(path.join(cwd, '.jirallm-project')) ? cwd : '';
+}
+
+/** Second stop: HANDOFF.md written since the ask → the new session starts. True when it did. */
+function handoffDue(id) {
+  const ask = path.join(sessionsDir, `${id}.handoff`);
+  const cwd = projectCwd();
+  if (!id || !cwd || !existsSync(ask)) return false;
+  try {
+    const asked = Date.parse(readFileSync(ask, 'utf8'));
+    if (!(statSync(path.join(cwd, 'HANDOFF.md')).mtimeMs > asked)) return false;
+    rmSync(ask, { force: true });
+    jirallmDetached(['handoff', id, '--cwd', cwd]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** First stop: the ask, as a stop-hook block (Claude goes on to write the note). True when it asked. */
+function askHandoff(id, entries, pending) {
+  if (!id || !(HANDOFF_TOKENS > 0) || noteQuestion.asked !== '' || pending.length) return false;
+  if (!existsSync(path.join(sessionsDir, `${id}.project`)) || existsSync(path.join(sessionsDir, `${id}.handedoff`))) return false;
+  const cwd = projectCwd();
+  const tokens = contextTokens(entries);
+  if (!cwd || tokens < HANDOFF_TOKENS) return false;
+  const ask = path.join(sessionsDir, `${id}.handoff`);
+  try {
+    if (Date.now() - Date.parse(readFileSync(ask, 'utf8')) < HANDOFF_RETRY_MS) return false;
+  } catch {
+    // Not asked yet.
+  }
+  writeFileSync(ask, new Date().toISOString());
+  process.stdout.write(
+    JSON.stringify({
+      decision: 'block',
+      reason:
+        `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it, so the project moves to a fresh session now. ` +
+        `Bring HANDOFF.md in ${cwd} up to date so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
+        'the current state, what is in flight or waiting on someone, and the next steps. Drop history the next session does not need; keep it under ~3,000 words. ' +
+        'Write it with one Write or Edit, then end your turn with one line saying the handoff note is ready. jirallm then starts the new session and closes this one. ' +
+        'Do not start new work in this turn.',
+    })
+  );
+  return true;
+}
+
 try {
   if (!existsSync(outputDir) || typeof input.transcript_path !== 'string' || !existsSync(input.transcript_path)) process.exit(0);
   ackDeliveries(input.session_id, input.transcript_path, input.last_assistant_message);
+  const sid = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
+  if (handoffDue(sid)) process.exit(0);
   if (input.stop_hook_active) process.exit(0);
   const entries = tailEntries(input.transcript_path);
   let from = entries.length - 1;
   while (from >= 0 && !isUserPrompt(entries[from])) from--;
   try {
     const start = entries[from]?.message?.content;
-    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ', backgroundPending(entries.slice(Math.max(0, entries.findLastIndex((e) => isUserPrompt(e) && !/^\s*<task-notification>/.test(textOf(e)))))));
+    const pending = backgroundPending(entries.slice(Math.max(0, entries.findLastIndex((e) => isUserPrompt(e) && !/^\s*<task-notification>/.test(textOf(e))))));
+    noteQuestion.asked = undefined;
+    noteQuestion(from < 0 ? '' : typeof start === 'string' ? start : (start ?? []).filter((c) => c.type === 'text').map((c) => c.text).join(' ') || ' ', pending);
+    if (askHandoff(sid, entries, pending)) process.exit(0);
   } catch {
     // A notice is a bonus.
   }

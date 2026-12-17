@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -182,4 +182,58 @@ describe('stop hook: jirallm pin --every-stop', () => {
     ];
     expect(notified('Published both posts.', 'publish them', true, [...launched, ...absorbed])).toMatch(/done, Published both posts\./);
   }, 30_000);
+});
+
+describe('stop hook: a pinned project hands off to a fresh session', () => {
+  function setup() {
+    const root = mkdtempSync(path.join(tmpdir(), 'jl-handoff-'));
+    const ws = path.join(root, 'ws');
+    const folder = path.join(root, 'side');
+    const temp = path.join(root, 'temp');
+    const sessions = path.join(temp, 'jirallm-sessions');
+    const bin = path.join(root, 'bin');
+    for (const d of [path.join(ws, 'jira-export'), folder, sessions, bin]) mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(folder, '.jirallm-project'), JSON.stringify({ workspace: ws }));
+    writeFileSync(path.join(folder, 'HANDOFF.md'), 'old note');
+    utimesSync(path.join(folder, 'HANDOFF.md'), new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+    writeFileSync(path.join(sessions, 's1.project'), 'x');
+    const out = path.join(root, 'called.txt');
+    if (process.platform === 'win32') writeFileSync(path.join(bin, 'jirallm.cmd'), `@echo %* >> "${out}"\r\n`);
+    else writeFileSync(path.join(bin, 'jirallm'), `#!/bin/sh\necho "$@" >> "${out}"\n`, { mode: 0o755 });
+    const sys = process.env.SystemRoot ? `${path.join(process.env.SystemRoot, 'System32')}${path.delimiter}` : '/bin:/usr/bin:';
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH' && k !== 'JIRALLM_HANDOFF_TOKENS')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: ws, PATH: `${bin}${path.delimiter}${sys}` };
+    const stop = (reply: string, tokens: number, active = false) => {
+      const transcript = path.join(root, 't.jsonl');
+      writeFileSync(transcript, [{ type: 'user', message: { content: 'go on' } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }], usage: { input_tokens: 2, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0 } } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+      return spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, cwd: folder, last_assistant_message: reply, stop_hook_active: active }), encoding: 'utf8', timeout: 20000 }).stdout;
+    };
+    const called = () => {
+      for (let i = 0; i < 15 && !existsSync(out); i++) spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},100)']);
+      return existsSync(out) ? readFileSync(out, 'utf8') : '';
+    };
+    return { folder, sessions, stop, called };
+  }
+
+  it('asks for the handoff note past the size, then starts the new session once HANDOFF.md is written', () => {
+    const { folder, sessions, stop, called } = setup();
+    const asked = JSON.parse(stop('Published the article.', 180_000));
+    expect(asked.decision).toBe('block');
+    expect(asked.reason).toMatch(/~180k tokens.*HANDOFF\.md/);
+    // Asked once: the next stop does not ask again.
+    expect(stop('Published the article.', 181_000)).toBe('');
+    // The continuation stop (stop_hook_active) before the note is written: nothing yet.
+    expect(stop('Working on it.', 182_000, true)).toBe('');
+    writeFileSync(path.join(folder, 'HANDOFF.md'), 'new note');
+    stop('The handoff note is ready.', 183_000, true);
+    expect(called()).toMatch(/handoff s1 --cwd .*side/);
+    expect(existsSync(path.join(sessions, 's1.handoff'))).toBe(false);
+  }, 90_000);
+
+  it('does not ask below the size, while it asks the user something, or outside a project folder', () => {
+    const { sessions, stop } = setup();
+    expect(stop('Published the article.', 90_000)).toBe('');
+    expect(stop('Shall I post it on Reddit too?', 180_000)).toBe('');
+    rmSync(path.join(sessions, 's1.project'));
+    expect(stop('Published the article.', 180_000)).toBe('');
+  }, 90_000);
 });

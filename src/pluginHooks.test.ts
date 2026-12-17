@@ -121,6 +121,18 @@ describe('prompt hook', () => {
     expect(existsSync(path.join(sessions, 's1.keys'))).toBe(false);
   });
 
+  it('follows the thread of a session jirallm started on a Slack tag, whatever its hand-over rule says', () => {
+    const { sessions, env } = workspace();
+    // The prompt of 0.89.3 and before: "tell me which session has it" kept the thread unfollowed (#122e, 2026-12-17).
+    const prompt = [
+      'Linh tagged me in a group DM: https://ws.slack.com/archives/C1/p1700000000000009?thread_ts=1700000000.000001',
+      'The thread is exported at jira-export/slack/c1-1700000000000001/thread.md. Read it (and its images), then tell me in short what is asked.',
+      'If it is about a ticket that another running session already works on, hand it over and tell me which session has it.',
+    ].join('\n');
+    promptHook(env, prompt);
+    expect(readFileSync(path.join(sessions, 's1.follow'), 'utf8').split('\n')).toContain('slack/c1-1700000000000001');
+  });
+
   it('takes nothing over when the user asks which session has it', () => {
     const { sessions, env } = workspace();
     writeFileSync(path.join(sessions, 's2.monitor'), String(process.pid));

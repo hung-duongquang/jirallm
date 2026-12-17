@@ -149,6 +149,9 @@ const SLACK_FILE = /https:\/\/[\w-]+\.slack\.com\/files\/[A-Z0-9]+\/F[A-Z0-9]+[^
 const ELSEWHERE =
   /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|\b(?:asked|asks|asking)\s+me\b|\b(?:in|on)\s+the\s+(?:jirallm\s+)?ui\b|\bstatus\s*line\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
+/** The first prompt of a session jirallm started on a Slack tag (slackTags.ts handlePrompt). */
+const JIRALLM_HANDLE = /^[^\n]* tagged me in [^\n]*: https:\/\/[^\n]*\nThe thread is exported at [^\n]*\/thread\.md\. Read it/;
+
 /** A Confluence page link: …/wiki/spaces/<S>/pages/<id>/… or …/wiki/pages/viewpage.action?pageId=<id>. */
 const CONFLUENCE_PAGE = /https:\/\/[\w.-]+\/wiki\/(?:spaces\/[^/\s]+\/pages\/(\d+)|pages\/viewpage\.action\?(?:[^\s#]*&)?pageId=(\d+))[^\s<>)"'\]]*/gi;
 
@@ -162,8 +165,10 @@ const CONFLUENCE_PAGE = /https:\/\/[\w.-]+\/wiki\/(?:spaces\/[^/\s]+\/pages\/(\d
  */
 function followLinks(prompt, sessionId) {
   if (!sessionId || !/^[\w-]+$/.test(sessionId)) return;
-  // "<link> I will leave to another claude session": the link is not this session's work.
-  if (ELSEWHERE.test(prompt)) return;
+  // "<link> I will leave to another claude session": the link is not this session's work. Not in the first
+  // prompt jirallm writes for a tag (slack:handle): its hand-over rule ("tell me which session has it")
+  // read as such talk, and the session on a group-DM tag never followed its thread (2026-12-17, #122e).
+  if (!JIRALLM_HANDLE.test(prompt) && ELSEWHERE.test(prompt)) return;
   const file = path.join(sessionsDir, `${sessionId}.follow`);
   const followed = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
   const added = [];
