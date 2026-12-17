@@ -132,6 +132,16 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run('Thijs pinged Mathijs, the right person. I\'d drop my proposed reply to Mark. I\'ll wait for Mathijs.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
     expect(run('Mathijs confirmed it. You don\'t need to do anything for now.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
   });
+
+  it('settles a pending "send the draft" step when the user\'s own Slack reply comes in', () => {
+    const draft = 'the reply to Trang and Linh is still in your Slack Drafts, unsent';
+    const own = '<task-notification><event>[jirallm delivery #4 · monitor 14:11] slack/c1-1: 1 new reply (all by me) in "x" — new: Hung: "done"</event></task-notification>';
+    const other = '<task-notification><event>[jirallm delivery #5 · monitor 14:12] slack/c1-1: 1 new reply in "x" — new: Linh: "ok"</event></task-notification>';
+    expect(run('Your reply is in the thread.', own, draft)).toBeUndefined();
+    expect(run('Linh said ok.', other, draft)).toBe(draft);
+    // Another kind of step stays: the user's Slack reply does not sign them in.
+    expect(run('Your reply is in the thread.', own, 'Type ! ./keyhub-login.ps1 here')).toBe('Type ! ./keyhub-login.ps1 here');
+  });
 });
 
 describe('stop hook: jirallm pin --every-stop', () => {

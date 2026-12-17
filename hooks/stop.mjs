@@ -229,7 +229,16 @@ function noteQuestion(started = '', pending = []) {
         jirallmDetached(['notify', clean(`✅ #${id.slice(0, 4)} ${title.slice(0, 50)}: done, ${first}`), '--session', id, '--phone']);
       }
     }
-    if (!NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
+    // The user's own Slack reply came in (a change report "N new replies (all by me)"): a pending "send the
+    // draft" step is done. The session said "still in your Slack Drafts, unsent" seconds before the user
+    // sent it (2026-12-17, PR #3447), and only a prompt typed in the session cleared such a notice.
+    let sent = false;
+    try {
+      sent = / \(all by me\) in /.test(started) && /\bdrafts?\b|\b(?:send|post|paste)\b/i.test(JSON.parse(readFileSync(file, 'utf8')).text ?? '');
+    } catch {
+      // Nothing pending.
+    }
+    if (!sent && !NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
     try {
       const old = JSON.parse(readFileSync(file, 'utf8'));
       unlinkSync(file);
