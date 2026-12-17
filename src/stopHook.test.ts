@@ -71,6 +71,14 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run("Done. I'll open Chrome and I'll check the replies tomorrow.", 'go')).toBeUndefined();
   });
 
+  it('a draft left in the user\'s Drafts waits for them to send it', () => {
+    // 2026-12-17, the PR #3447 session: no notice.
+    expect(run('CI on PR #3447 has passed on the rebuilt commit. The branch is live on Feature5, and the reply to Trang and Linh is still in your Slack Drafts, unsent.', 'x'))
+      .toBe('The branch is live on Feature5, and the reply to Trang and Linh is still in your Slack Drafts, unsent');
+    expect(run('Deployed. The Gmail draft is ready for you to send.', 'x')).toBe('The Gmail draft is ready for you to send');
+    expect(run('Posted the reply in the thread; nothing is left in drafts.', 'x')).toBeUndefined();
+  });
+
   it('in a pinned project, a turn ending on a Next plan waits for the go', () => {
     const reply = 'The simulator is live.\n\n**Next:**\n- Interactive simulators for the duplicate-message article.\n- Vietnamese versions for Viblo.';
     expect(run(reply, 'next', undefined, true)).toBe('Next: Interactive simulators for the duplicate-message article.');

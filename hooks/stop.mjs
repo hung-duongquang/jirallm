@@ -134,7 +134,9 @@ export function questionOf(reply) {
     .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
     .replace(/`[^`]*`/g, ' ')
     .replace(/\s+/g, ' ');
-  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|(?<!\b(?:I'll|I will|I|we|to)\s)(?:type|run) RUNCMD\d+|once you(?:'ve| have)? (?:run|signed in|logged in)|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
+  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|(?<!\b(?:I'll|I will|I|we|to)\s)(?:type|run) RUNCMD\d+|once you(?:'ve| have)? (?:run|signed in|logged in)|in your (?:\w+ )?drafts\b|\bdrafts?\b[^.!?\n]*\b(?:unsent|not (?:yet )?sent)\b|(?:for|waiting for) you to (?:send|post|paste)\b|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
+  // A draft left in the user's Drafts ("the reply … is still in your Slack Drafts, unsent") waits for them to
+  // send it (2026-12-17, the PR #3447 session: no notice).
   // "…; open Chrome and I'll check for replies" is the user's step before Claude can go on (2026-12-16: a
   // project session waited on it, no notice).
   const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r));
