@@ -669,7 +669,7 @@ program
   .option('--every-stop', 'Also notify each time a turn you or a timer started ends, not only when it asks you something (a session you work with around the clock)')
   .option('--folder <dir>', 'Make <dir> a project folder of this workspace instead of pinning a session')
   .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
-  .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder): units such as 12M, or 5% of the weekly limit after `usage --calibrate`; "off" clears it. Over it, jirallm does not start or resume the project')
+  .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder; with a --budget option nothing else is changed): units such as 12M, or 5% of the weekly limit after `usage --calibrate`; "off" clears it. Over it, jirallm does not start or resume the project')
   .option('--budget-week <cap>', 'Token cap per rolling 7 days, like --budget-day')
   .option('--budget-pace <on|off>', 'Also hold the project while the account\'s weekly limit is used ahead of an even pace (90% of it plus 5 points) or the 5-hour window is at 70%; the status line records the limits')
   .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string }) => {
@@ -679,7 +679,7 @@ program
         const folder = opts.folder ?? process.cwd();
         const cap = setBudget(folder, { day: opts.budgetDay, week: opts.budgetWeek, pace: opts.budgetPace === undefined ? undefined : !/^(off|no|false|0)$/i.test(opts.budgetPace) });
         console.log(cap ? `Caps for ${folder}: day ${cap.day ?? '-'}, week ${cap.week ?? '-'}, pace ${cap.pace ? 'on' : 'off'}. ${gate(folder).line}` : `No caps for ${folder}.`);
-        if (!opts.folder) return;
+        return;
       }
       if (opts.folder) {
         const { makeProjectFolder } = await import('./commands/sessions.js');
