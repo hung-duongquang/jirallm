@@ -669,8 +669,17 @@ program
   .option('--every-stop', 'Also notify each time a turn you or a timer started ends, not only when it asks you something (a session you work with around the clock)')
   .option('--folder <dir>', 'Make <dir> a project folder of this workspace instead of pinning a session')
   .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
-  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string }) => {
+  .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder): units such as 12M, or 5% of the weekly limit after `usage --calibrate`; "off" clears it. Over it, jirallm does not start or resume the project')
+  .option('--budget-week <cap>', 'Token cap per rolling 7 days, like --budget-day')
+  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string }) => {
     try {
+      if (opts.budgetDay !== undefined || opts.budgetWeek !== undefined) {
+        const { setBudget, gate } = await import('./commands/usage.js');
+        const folder = opts.folder ?? process.cwd();
+        const cap = setBudget(folder, { day: opts.budgetDay, week: opts.budgetWeek });
+        console.log(cap ? `Caps for ${folder}: day ${cap.day ?? '-'}, week ${cap.week ?? '-'}. ${gate(folder).line}` : `No caps for ${folder}.`);
+        if (!opts.folder) return;
+      }
       if (opts.folder) {
         const { makeProjectFolder } = await import('./commands/sessions.js');
         const file = makeProjectFolder(opts.folder, opts.workspace ?? process.cwd());
@@ -691,6 +700,26 @@ program
       exitOnError(err);
     }
   });
+
+program
+  .command('usage')
+  .description('Token use of a project folder (default: the current folder) from Claude Code\'s session logs, subagents included, per local day and over the rolling 7 days, in units weighted by price (an Opus input token = 1). --gate: exit 2 when the folder is over its caps (`pin --budget-day/--budget-week`), for timers to call first')
+  .option('--project <folder>', 'The project folder (default: the current folder)')
+  .option('--all', 'All projects together')
+  .option('--days <n>', 'Days to list (default 7)')
+  .option('--json', 'Output JSON')
+  .option('--gate', 'One line; exit 0 under the caps (or none set), 2 over them')
+  .option('--calibrate <percent>', 'Store units per % of the weekly limit: the % /usage shows as used this week (all projects counted)')
+  .option('--since <time>', 'With --calibrate: when the /usage week began (default: 7 days ago)')
+  .action(async (opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string }) => {
+    try {
+      const { runUsage } = await import('./commands/usage.js');
+      process.exitCode = runUsage(opts);
+    } catch (err) {
+      exitOnError(err);
+    }
+  })
+  .addHelpText('after', '\nExamples:\n  $ jirallm usage --all\n  $ jirallm usage --gate --project ~/side-project\n  $ jirallm usage --calibrate 42\n  $ jirallm pin --budget-day 5% --budget-week 20%\n');
 
 program
   .command('handoff <session>')

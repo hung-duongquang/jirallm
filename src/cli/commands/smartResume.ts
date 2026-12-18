@@ -11,6 +11,8 @@ import { ACTIONABLE } from './autoReopen.js';
 import { stampOf } from './closedSessions.js';
 import { sessionPrs } from './sessionTriage.js';
 import type { SessionOverview } from './sessions.js';
+import { sessionCwd } from './notify.js';
+import { overBudget } from './usage.js';
 import { waitingLines } from './watch.js';
 
 export const SMART_MAX = 8;
@@ -24,7 +26,7 @@ const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 const tidy = (line: string) => line.replace(/ — jirallm [^—]+$/, '');
 
 /** The closed sessions to open to get back to work, best first. */
-export function workQueue(outputDir: string, sessions: SessionOverview[], max = SMART_MAX, now = Date.now()): WorkItem[] {
+export function workQueue(outputDir: string, sessions: SessionOverview[], max = SMART_MAX, now = Date.now(), over: (cwd: string) => string = (cwd) => overBudget(cwd, { now })): WorkItem[] {
   const since = stampOf(now - NEWS_DAYS * 24 * 3600_000);
   const ranked: (WorkItem & { claims: string[]; at: string })[] = [];
   for (const s of sessions) {
@@ -33,6 +35,8 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
     // the ticket work (a question or request its last answer left for the user).
     // News on what it follows (a comment on its article, a new issue in its repo) brings it back too.
     if (s.project) {
+      // Over its token caps (`jirallm pin --budget-day/--budget-week`): it waits until it is under them again.
+      if (over(sessionCwd(s.id))) continue;
       const why = s.asks ? [`project to-do: ${short(s.asks.text)}`] : [];
       const news = [...new Set(waitingLines(outputDir, s.id, s.keys, since).filter((l) => ACTIONABLE.test(l)).map(tidy))];
       why.push(...news.slice(0, 2).map((l) => short(l)));

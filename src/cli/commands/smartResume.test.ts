@@ -73,6 +73,16 @@ describe('smart resume (get back to work)', () => {
     expect(q[1].why[0]).toMatch(/^project to-do: Your 4 drafts/);
   });
 
+  it("leaves a pinned project over its token budget closed, never a ticket session", () => {
+    const w = workspace();
+    const idle = { verdict: 'idle', why: '' } as const;
+    const q = workQueue(w.outputDir, [
+      session('project', [], { project: true, triage: idle, asks: { at: '', text: 'Send the drafts' } }),
+      session('ci', ['ZOD-7']),
+    ], 4, NOW, () => 'today 30M > day cap 10M');
+    expect(q.map((x) => x.id)).toEqual(['ci']);
+  });
+
   it('brings a pinned project back that was working when the machine went down', () => {
     const w = workspace();
     const working = { verdict: 'working', why: 'no ticket, last prompt 3 h ago' } as const;

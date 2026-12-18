@@ -18,6 +18,7 @@ import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from '
 import { openJirallmWindow } from './resume.js';
 import { sessionCwd } from './notify.js';
 import { claudeSessions } from './sessions.js';
+import { overBudget } from './usage.js';
 
 /** News that needs the session to do something (an author push = re-review for a review session); merges and approvals are left out. */
 export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
@@ -116,11 +117,14 @@ export function sessionsToReopen(news: ClosedNews[], opened: Record<string, stri
 }
 
 /** One watch round: reopens the sessions whose news needs action; returns log lines. */
-export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: string; now?: number; open?: (id: string, cwd: string, title: string) => void } = {}): string[] {
+export function autoReopenSessions(
+  outputDir: string,
+  opts: { sessionsDir?: string; now?: number; open?: (id: string, cwd: string, title: string) => void; overBudget?: (cwd: string) => string } = {}
+): string[] {
   const now = opts.now ?? Date.now();
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
   const stateFile = path.join(outputDir, STATE);
-  let state: { since?: string; opened?: Record<string, string>; days?: Record<string, string> } = {};
+  let state: { since?: string; opened?: Record<string, string>; days?: Record<string, string>; held?: Record<string, string> } = {};
   try {
     state = existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, 'utf8')) as typeof state) : {};
   } catch {
@@ -139,13 +143,28 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
       return false;
     }
   };
-  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id));
+  // A pinned project over its token caps (`jirallm pin --budget-day/--budget-week`) is not started by
+  // jirallm: news and its workday wait (2026-12-17: a side project used most of the limit the day job shares).
+  // Logged once a day per project. Ticket sessions are never held back.
+  const lines: string[] = [];
+  const over = opts.overBudget ?? ((cwd: string) => overBudget(cwd, { now }));
+  const held: Record<string, string> = {};
+  const today = localDay(new Date(now));
+  const projects = new Set(sessions.filter((s) => s.project).map((s) => s.id));
+  const holds = (id: string, title: string, cwd: string) => {
+    if (!projects.has(id)) return false;
+    const why = over(cwd || sessionCwd(id, sessionsDir));
+    if (!why) return false;
+    if (state.held?.[id] !== today) lines.push(`holding project "${title}" (#${id.slice(0, 4)}): over its token budget (${why})`);
+    held[id] = today;
+    return true;
+  };
+  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id) && !holds(n.id, n.title, n.cwd));
   // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
   const withNews = new Set(news.map((n) => n.id));
   for (const id of Object.keys(opened)) if (!withNews.has(id)) delete opened[id];
   const due = sessionsToReopen(news, opened, running);
   const open = opts.open ?? defaultOpen();
-  const lines: string[] = [];
   for (const { news: n, lines: why } of due) {
     markWake(n.id, sessionsDir, now);
     open(n.id, n.cwd, n.title);
@@ -155,7 +174,7 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
   // A pinned project starts its workday by itself (after the news above, which may already have opened it).
   const reopened = new Set(due.map((d) => d.news.id));
   const day = projectsToStart(
-    sessions.map((s) => (reopened.has(s.id) ? { ...s, running: true } : s)),
+    sessions.filter((s) => !held[s.id] && !(s.project && !reopened.has(s.id) && !s.running && holds(s.id, s.title, ''))).map((s) => (reopened.has(s.id) ? { ...s, running: true } : s)),
     state.days ?? {},
     running + due.length,
     new Date(now)
@@ -168,7 +187,7 @@ export function autoReopenSessions(outputDir: string, opts: { sessionsDir?: stri
     open(id, cwd, s.title);
     lines.push(`starting the workday of project "${s.title}" (#${id.slice(0, 4)})`);
   }
-  writeFileSync(stateFile, JSON.stringify({ since, opened, days: day.started }, null, 2));
+  writeFileSync(stateFile, JSON.stringify({ since, opened, days: day.started, held }, null, 2));
   return lines;
 }
 
