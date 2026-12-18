@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { calibrate, encodeFolder, gate, overBudget, parseCap, setBudget, unitsOf, usageReport } from './usage.js';
+import { calibrate, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -69,5 +69,55 @@ describe('usage', () => {
     expect(parseCap('500k')).toBe('500000');
     expect(parseCap('5%')).toBe('5%');
     expect(() => parseCap('lots')).toThrow(/Not a cap/);
+  });
+});
+
+describe('account limits', () => {
+  const H = 3600_000;
+  const tmp = () => path.join(mkdtempSync(path.join(os.tmpdir(), 'jirallm-limits-')), 'rate-limits.jsonl');
+
+  it('records the status line limits, at most every 5 minutes unless they change', () => {
+    const file = tmp();
+    const rl = (week: number, five = 10) => ({ seven_day: { used_percentage: week, resets_at: Math.floor((NOW + 3 * 24 * H) / 1000) }, five_hour: { used_percentage: five, resets_at: new Date(NOW + H).toISOString() } });
+    expect(recordRateLimits(undefined, NOW, file)).toBe(false);
+    expect(recordRateLimits(rl(40), NOW, file)).toBe(true);
+    expect(recordRateLimits(rl(40), NOW + 60_000, file)).toBe(false);
+    expect(recordRateLimits(rl(41), NOW + 120_000, file)).toBe(true);
+    expect(recordRateLimits(rl(41), NOW + 10 * 60_000, file)).toBe(true);
+    const s = readLimitSamples(file);
+    expect(s).toHaveLength(3);
+    expect(s[0]).toMatchObject({ week: 40, five: 10, weekResets: new Date(NOW + 3 * 24 * H).toISOString() });
+  });
+
+  it('holds a side project ahead of an even pace or with the 5-hour window at 70%', () => {
+    // 4 of 7 days gone: pace allows 4/7 * 90 + 5 ≈ 56%.
+    const s = (week: number, five = 10) => ({ at: new Date(NOW).toISOString(), week, five, weekResets: new Date(NOW + 3 * 24 * H).toISOString() });
+    expect(paceAllowance(s(0), NOW)).toBeCloseTo(56.43, 1);
+    expect(paceCheck(s(50), NOW).over).toBe('');
+    expect(paceCheck(s(60), NOW).over).toMatch(/week 60% used > 56% pace/);
+    expect(paceCheck(s(20, 75), NOW).over).toMatch(/5-hour window 75%/);
+  });
+
+  it('gates a folder with pace on by the fresh limits, and ignores stale ones', () => {
+    const l = logs();
+    const limits = tmp();
+    setBudget(l.folder, { pace: true }, l.file);
+    const o = { now: NOW, root: l.root, file: l.file, limits };
+    expect(gate(l.folder, o).capped).toBe(false);
+    writeFileSync(limits, JSON.stringify({ at: new Date(NOW - H).toISOString(), week: 80, five: 5, weekResets: new Date(NOW + 3 * 24 * H).toISOString() }) + '\n');
+    expect(gate(l.folder, o)).toMatchObject({ over: true });
+    expect(gate(l.folder, { ...o, now: NOW + 7 * H }).capped).toBe(false);
+  });
+
+  it('derives units per % from two samples of the same week', () => {
+    const l = logs();
+    const resets = new Date(NOW + 3 * 24 * H).toISOString();
+    const samples = [
+      { at: new Date(NOW - 4 * 24 * H).toISOString(), week: 10, weekResets: resets },
+      { at: new Date(NOW).toISOString(), week: 15, weekResets: resets },
+    ];
+    // All projects in that span: 1700 + 5000 + 11000 units over 5 points.
+    expect(unitsPerPercentFromSamples(samples, l.root)).toBe(17_700 / 5);
+    expect(unitsPerPercentFromSamples(samples.slice(1), l.root)).toBeUndefined();
   });
 });

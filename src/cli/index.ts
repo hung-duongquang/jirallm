@@ -671,13 +671,14 @@ program
   .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
   .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder): units such as 12M, or 5% of the weekly limit after `usage --calibrate`; "off" clears it. Over it, jirallm does not start or resume the project')
   .option('--budget-week <cap>', 'Token cap per rolling 7 days, like --budget-day')
-  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string }) => {
+  .option('--budget-pace <on|off>', 'Also hold the project while the account\'s weekly limit is used ahead of an even pace (90% of it plus 5 points) or the 5-hour window is at 70%; the status line records the limits')
+  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string }) => {
     try {
-      if (opts.budgetDay !== undefined || opts.budgetWeek !== undefined) {
+      if (opts.budgetDay !== undefined || opts.budgetWeek !== undefined || opts.budgetPace !== undefined) {
         const { setBudget, gate } = await import('./commands/usage.js');
         const folder = opts.folder ?? process.cwd();
-        const cap = setBudget(folder, { day: opts.budgetDay, week: opts.budgetWeek });
-        console.log(cap ? `Caps for ${folder}: day ${cap.day ?? '-'}, week ${cap.week ?? '-'}. ${gate(folder).line}` : `No caps for ${folder}.`);
+        const cap = setBudget(folder, { day: opts.budgetDay, week: opts.budgetWeek, pace: opts.budgetPace === undefined ? undefined : !/^(off|no|false|0)$/i.test(opts.budgetPace) });
+        console.log(cap ? `Caps for ${folder}: day ${cap.day ?? '-'}, week ${cap.week ?? '-'}, pace ${cap.pace ? 'on' : 'off'}. ${gate(folder).line}` : `No caps for ${folder}.`);
         if (!opts.folder) return;
       }
       if (opts.folder) {
@@ -709,7 +710,7 @@ program
   .option('--days <n>', 'Days to list (default 7)')
   .option('--json', 'Output JSON')
   .option('--gate', 'One line; exit 0 under the caps (or none set), 2 over them')
-  .option('--calibrate <percent>', 'Store units per % of the weekly limit: the % /usage shows as used this week (all projects counted)')
+  .option('--calibrate <percent|auto>', 'Store units per % of the weekly limit: the % /usage shows as used this week (all projects counted), or auto: from the limits the status line recorded')
   .option('--since <time>', 'With --calibrate: when the /usage week began (default: 7 days ago)')
   .action(async (opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string }) => {
     try {

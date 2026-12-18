@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isRunning } from './resume.js';
 import { OTHER_ITEM, pendingCounts, readAck, readDeliveries, WATCH_AT_MARKER } from './watch.js';
+import { recordRateLimits } from './usage.js';
 import { kickStaleWatch } from './watchTask.js';
 
 export type StatusLineOptions = { outputDir?: string };
@@ -101,11 +102,17 @@ export function statusLine(outputDir: string, session: string | undefined, now =
 
 /** `jirallm status-line`: reads Claude Code's status-line JSON on stdin (session id, project dir) and prints the segment. */
 export function runStatusLine(opts: StatusLineOptions): void {
-  let input: { session_id?: string; workspace?: { project_dir?: string }; cwd?: string } = {};
+  let input: { session_id?: string; workspace?: { project_dir?: string }; cwd?: string; rate_limits?: Parameters<typeof recordRateLimits>[0] } = {};
   try {
     if (!process.stdin.isTTY) input = JSON.parse(readFileSync(0, 'utf-8') || '{}');
   } catch {
     // No or bad stdin: use the current directory.
+  }
+  // The account's real limits, for the pace gate of pinned projects (`jirallm usage`).
+  try {
+    recordRateLimits(input.rate_limits);
+  } catch {
+    // A status line never fails on this.
   }
   const project = input.workspace?.project_dir ?? input.cwd ?? process.cwd();
   const outputDir = opts.outputDir ?? path.join(project, 'jira-export');
