@@ -131,6 +131,10 @@ describe('stop hook: a session waiting on the user', () => {
     expect(run('CI is still running.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBe('Shall I reply?');
     expect(run('Thijs pinged Mathijs, the right person. I\'d drop my proposed reply to Mark. I\'ll wait for Mathijs.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
     expect(run('Mathijs confirmed it. You don\'t need to do anything for now.', '<task-notification>x</task-notification>', 'Shall I reply?')).toBeUndefined();
+    // 2026-12-18, #122e: "nothing else" and "still waiting on your answer" leave the pending one in place.
+    const draft = 'The comment is fixed and pushed to PR #3447, and the reply to Linh is saved in your Slack Drafts';
+    expect(run("I saved the fix to the ticket notes. Nothing else needs you. #3447 stays unmerged.", '[Your previous response had no visible output. Please continue and produce a user-visible response.]', draft)).toBe(draft);
+    expect(run('Nothing needs you: Linh only reacted. The comment fix is still waiting on your answer.', '<task-notification>x</task-notification>', 'Shall I fix it?')).toBeTruthy();
   });
 
   it('settles a pending "send the draft" step when the user\'s own Slack reply comes in', () => {

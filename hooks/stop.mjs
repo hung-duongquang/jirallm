@@ -97,7 +97,12 @@ const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i
 /** A reply that says there is nothing for the user: a question still pending from before is settled. */
 // "You don't need to do anything for now", "I'd drop my proposed reply": the session withdrew its ask itself, and
 // the To-do reminder stayed (2026-12-16, the regressie session).
-export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|(?:else )?needs you|for you here)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)/i;
+// "Nothing else needs you" is no such reply: something still does (2026-12-18, #122e: the Slack draft notice was
+// cleared six seconds after it came by an answer to Claude Code's "no visible output" nudge).
+export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|needs you|for you here)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)/i;
+
+/** A reply that still leaves something with the user, though it says nothing (new) needs them. */
+export const STILL_YOURS = /\b(?:still )?waiting (?:on|for) your\b|\bstill (?:in|waiting in) your (?:\w+ )?drafts\b|\bsaved in your (?:\w+ )?drafts\b/i;
 
 /** A reply that tells the user the session is finished and can be closed. */
 export const FINISHED = /\byou can (?:now |safely )?close (?:this|the) session\b|\b(?:this|the) session (?:can be closed|is (?:safe to close|done))\b|\bsafe to close (?:this|the) session\b/i;
@@ -238,7 +243,8 @@ function noteQuestion(started = '', pending = []) {
     } catch {
       // Nothing pending.
     }
-    if (!sent && !NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? ''))) return;
+    const said = String(input.last_assistant_message ?? '');
+    if (!sent && (!NOTHING_FOR_YOU.test(said) || STILL_YOURS.test(said))) return;
     try {
       const old = JSON.parse(readFileSync(file, 'utf8'));
       unlinkSync(file);
