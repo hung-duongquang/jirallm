@@ -376,8 +376,16 @@ export class SlackClient {
    */
   async remindSelf(text: string, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<string[]> {
     const start = Math.floor(this.now() / 1000);
-    const due = start + 5;
-    await this.call('reminders.add', { text, time: String(due) });
+    let due = start + 5;
+    try {
+      await this.call('reminders.add', { text, time: String(due) });
+    } catch (err) {
+      // Some texts with a time seconds away get "cannot_parse"; the same text a minute away is taken
+      // (2026-12-18: #b089's question never reached the phone's To-do list).
+      if (!/cannot_parse/.test(err instanceof Error ? err.message : String(err))) throw err;
+      due = start + 60;
+      await this.call('reminders.add', { text, time: String(due) });
+    }
     // A fired reminder is gone from reminders.*; what stays is its item in Slack's "Later" list
     // (saved.*) until someone completes it. Returns those items' ids once it has fired.
     await sleep(15_000);

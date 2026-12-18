@@ -445,4 +445,19 @@ describe('SlackClient.remindSelf', () => {
     const client = new SlackClient({ token: 'xoxp-1' }, fetchImpl, undefined, () => 1_000_000);
     expect(await client.remindSelf('hi', async () => {})).toEqual(['Sa1']);
   });
+
+  it('asks again a minute ahead when Slack cannot parse the reminder 5 s ahead', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string, init: { body: string }) => {
+      const method = url.split('/').pop()!;
+      const p = new URLSearchParams(init.body);
+      calls.push(`${method} ${p.get('time') ?? ''}`);
+      if (method === 'reminders.add' && p.get('time') === '1005') return new Response(JSON.stringify({ ok: false, error: 'cannot_parse' }));
+      const items = [{ item_id: 'Sa1', item_type: 'reminder', date_due: 1060, date_completed: 0 }];
+      return new Response(JSON.stringify({ ok: true, saved_items: method === 'saved.list' ? items : undefined }));
+    }) as unknown as typeof fetch;
+    const client = new SlackClient({ token: 'xoxp-1' }, fetchImpl, undefined, () => 1_000_000);
+    expect(await client.remindSelf('hi', async () => {})).toEqual(['Sa1']);
+    expect(calls).toEqual(['reminders.add 1005', 'reminders.add 1060', 'saved.list ']);
+  });
 });
