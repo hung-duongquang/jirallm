@@ -75,6 +75,10 @@ describe('stop hook: a session waiting on the user', () => {
     // 2026-12-17, the PR #3447 session: no notice.
     expect(run('CI on PR #3447 has passed on the rebuilt commit. The branch is live on Feature5, and the reply to Trang and Linh is still in your Slack Drafts, unsent.', 'x'))
       .toBe('The branch is live on Feature5, and the reply to Trang and Linh is still in your Slack Drafts, unsent');
+    // 2026-12-18, #122e: "saved … as a Slack draft" is the same step for the user; a draft PR is not.
+    expect(run("I reverted the bot's commit on #3447, answered its point on the PR, and saved the reply to Linh as a Slack draft.\n\n- **Slack:** the draft is \"x\". Nothing was sent.", 'x'))
+      .toBe("I reverted the bot's commit on #3447, answered its point on the PR, and saved the reply to Linh as a Slack draft");
+    expect(run('I opened it as a draft PR, CI is running.', 'x')).toBeUndefined();
     expect(run('Deployed. The Gmail draft is ready for you to send.', 'x')).toBe('The Gmail draft is ready for you to send');
     expect(run('Posted the reply in the thread; nothing is left in drafts.', 'x')).toBeUndefined();
   });

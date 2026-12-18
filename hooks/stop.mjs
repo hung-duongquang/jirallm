@@ -102,7 +102,7 @@ const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i
 export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|needs you|for you here)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)/i;
 
 /** A reply that still leaves something with the user, though it says nothing (new) needs them. */
-export const STILL_YOURS = /\b(?:still )?waiting (?:on|for) your\b|\bstill (?:in|waiting in) your (?:\w+ )?drafts\b|\bsaved in your (?:\w+ )?drafts\b/i;
+export const STILL_YOURS = /\b(?:still )?waiting (?:on|for) your\b|\bstill (?:in|waiting in) your (?:\w+ )?drafts\b|\bsaved in your (?:\w+ )?drafts\b|\bas an? (?:Slack|Gmail|Outlook|e-?mail|mail|LinkedIn) drafts?\b/i;
 
 /** A reply that tells the user the session is finished and can be closed. */
 export const FINISHED = /\byou can (?:now |safely )?close (?:this|the) session\b|\b(?:this|the) session (?:can be closed|is (?:safe to close|done))\b|\bsafe to close (?:this|the) session\b/i;
@@ -139,7 +139,7 @@ export function questionOf(reply) {
     .replace(/`(![^`]*)`/g, (_, c) => `RUNCMD${commands.push(c) - 1}`)
     .replace(/`[^`]*`/g, ' ')
     .replace(/\s+/g, ' ');
-  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|(?<!\b(?:I'll|I will|I|we|to)\s)(?:type|run) RUNCMD\d+|once you(?:'ve| have)? (?:run|signed in|logged in)|in your (?:\w+ )?drafts\b|\bdrafts?\b[^.!?\n]*\b(?:unsent|not (?:yet )?sent)\b|(?:for|waiting for) you to (?:send|post|paste)\b|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
+  const request = /[^.!?\n]*\b(?:tell me (?:when|once|if)|let me know (?:when|once|if)|please (?:sign in|log in|confirm|approve|run|type|enter|check|scan|click|answer|reply)|if you (?:run|sign in|log in|confirm|approve)|(?<!\b(?:I'll|I will|I|we|to)\s)(?:type|run) RUNCMD\d+|once you(?:'ve| have)? (?:run|signed in|logged in)|in your (?:\w+ )?drafts\b|\bas an? (?:Slack|Gmail|Outlook|e-?mail|mail|LinkedIn) drafts?\b|\bdrafts?\b[^.!?\n]*\b(?:unsent|not (?:yet )?sent)\b|(?:for|waiting for) you to (?:send|post|paste)\b|(?<!\b(?:I'll|I will|I|we|I'd|to)\s)(?:open|start|unlock|connect|reconnect|turn on|enable|launch|plug in) [^.!?\n]{1,60}? and I'(?:ll|m going to)\b)\b[^.!?\n]*/gi;
   // A draft left in the user's Drafts ("the reply … is still in your Slack Drafts, unsent") waits for them to
   // send it (2026-12-17, the PR #3447 session: no notice).
   // "…; open Chrome and I'll check for replies" is the user's step before Claude can go on (2026-12-16: a
