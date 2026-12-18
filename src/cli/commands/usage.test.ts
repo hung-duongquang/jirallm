@@ -109,6 +109,17 @@ describe('account limits', () => {
     expect(gate(l.folder, { ...o, now: NOW + 7 * H }).capped).toBe(false);
   });
 
+  it('lets fresh limits decide over unit caps, which only count when the sample is stale', () => {
+    const l = logs();
+    const limits = tmp();
+    setBudget(l.folder, { day: '1k', pace: true }, l.file);
+    const o = { now: NOW, root: l.root, file: l.file, limits };
+    writeFileSync(limits, JSON.stringify({ at: new Date(NOW - H).toISOString(), week: 17, five: 5, weekResets: new Date(NOW + 3 * 24 * H).toISOString() }) + '\n');
+    expect(gate(l.folder, o)).toMatchObject({ over: false, capped: true });
+    expect(gate(l.folder, o).line).toMatch(/today 2k\/1k/);
+    expect(gate(l.folder, { ...o, now: NOW + 7 * H }).line).toMatch(/^OVER BUDGET: today/);
+  });
+
   it('derives units per % from two samples of the same week', () => {
     const l = logs();
     const resets = new Date(NOW + 3 * 24 * H).toISOString();

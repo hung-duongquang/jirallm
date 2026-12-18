@@ -28,6 +28,7 @@ export function handoffPrompt(oldId: string): string {
   return [
     `You take over this project from the earlier session #${oldId.slice(0, 4)}, whose conversation had grown too long to carry on cheaply.`,
     'Read HANDOFF.md in this folder first: the goal, the user\'s rules and decisions, the state and the next steps are there. Then carry on with its next step, under the same rules.',
+    'Set up again the timers HANDOFF.md lists (CronCreate, /loop): the earlier session deleted its own.',
     'Keep HANDOFF.md current as you go: a later session takes over from it the same way.',
   ].join('\n');
 }

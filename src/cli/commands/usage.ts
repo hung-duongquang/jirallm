@@ -313,10 +313,12 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
   }
   const over: string[] = [];
   const parts: string[] = [];
+  // A fresh sample of the account's real limits decides alone: transcript units map poorly onto them,
+  // so unit caps are only the fallback for when no fresh sample exists.
   if (day !== undefined || week !== undefined) {
     const r = usageReport(folder, { now, root: opts.root });
-    if (day !== undefined && r.today > day) over.push(`today ${fmtUnits(r.today)} > day cap ${fmtUnits(day)}`);
-    if (week !== undefined && r.week > week) over.push(`7 days ${fmtUnits(r.week)} > week cap ${fmtUnits(week)}`);
+    if (!sample && day !== undefined && r.today > day) over.push(`today ${fmtUnits(r.today)} > day cap ${fmtUnits(day)}`);
+    if (!sample && week !== undefined && r.week > week) over.push(`7 days ${fmtUnits(r.week)} > week cap ${fmtUnits(week)}`);
     const of = (u: number, c?: number) => (c === undefined ? fmtUnits(u) : `${fmtUnits(u)}/${fmtUnits(c)}`);
     parts.push(`today ${of(r.today, day)}, 7 days ${of(r.week, week)}`);
   }

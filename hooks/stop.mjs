@@ -341,7 +341,9 @@ function askHandoff(id, entries, pending) {
         `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it, so the project moves to a fresh session now. ` +
         `Bring HANDOFF.md in ${cwd} up to date so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
         'the current state, what is in flight or waiting on someone, and the next steps. Drop history the next session does not need; keep it under ~3,000 words. ' +
-        'Write it with one Write or Edit, then end your turn with one line saying the handoff note is ready. jirallm then starts the new session and closes this one. ' +
+        'List in it every timer this session runs (CronCreate jobs, /loop, ScheduleWakeup): prompt and schedule, so the new session sets them up again. ' +
+        'Write it with one Write or Edit, then delete those timers here (CronDelete each job; stop a /loop), so they do not run twice should this session stay open. ' +
+        'End your turn with one line saying the handoff note is ready. jirallm then starts the new session and closes this one. ' +
         'Do not start new work in this turn.',
     })
   );
