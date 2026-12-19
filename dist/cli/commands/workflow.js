@@ -1,0 +1,75 @@
+// `jirallm workflow`: the team's own way of testing and reviewing, from the org's [workflow] config.
+// The agent guide stays generic; what a team adds (its toolkit's skills, its AI-test statuses, its
+// AI workspace) lives here, and the test and review flows read it first.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { listOrgs, readConfig, resolveConfigPath, writeConfig } from '../../lib/config.js';
+import { workflowRawSchema } from '../../lib/configSchema.js';
+export const WORKFLOW_KEYS = ['test_skill', 'review_skill', 'ai_test_status', 'after_ai_test_status', 'after_ai_test_assignee', 'workspace'];
+/** What the agent does with it: one line per configured key. */
+export function describeWorkflow(org, w) {
+    const lines = [];
+    const viaSkill = 'through the `get_skill` tool of the team\'s AI toolkit (MCP); load it yourself, unasked, and follow it';
+    if (w.test_skill)
+        lines.push(`- Testing a ticket: the skill \`${w.test_skill}\`, ${viaSkill}. jirallm's own test steps are the fallback when the tool is missing.`);
+    if (w.review_skill)
+        lines.push(`- Reviewing a PR: also the skill \`${w.review_skill}\`, ${viaSkill}; jirallm's review steps (ticket, Slack, settled points, history) stay.`);
+    if (w.ai_test_status || w.after_ai_test_status) {
+        lines.push(`- AI test statuses: ${w.ai_test_status ? `\`${w.ai_test_status}\` = waiting for the AI test` : '(no waiting status)'}` +
+            `${w.after_ai_test_status ? `; when every case passed and the evidence is on the ticket: \`${w.after_ai_test_status}\` (a person assesses it)` : ''}` +
+            `${w.after_ai_test_assignee ? `, assigned to ${w.after_ai_test_assignee}` : ''}. Put a short summary on top of the evidence: the person reads that first. Jira writes: ask first.`);
+    }
+    if (w.workspace) {
+        const there = existsSync(w.workspace) ? '' : ' (not found on this machine: say so once)';
+        lines.push(`- The team's AI workspace: \`${w.workspace}\`${there}. The skills read the team's settings there (\`docs/agents/\`) and run their scripts with it as the working directory (\`.claude/skills/<skill>/…\`; missing: \`node scripts/bootstrap.mjs\` there).`);
+    }
+    if (!lines.length)
+        return `No team workflow configured for org "${org}": use jirallm's own test and review steps.`;
+    return `Team workflow (org "${org}"):\n${lines.join('\n')}`;
+}
+/** `key=value` pairs (empty value: remove) applied to a workflow, validated. */
+export function applyWorkflowSettings(current, pairs) {
+    const next = { ...current };
+    for (const pair of pairs) {
+        const eq = pair.indexOf('=');
+        const key = eq > 0 ? pair.slice(0, eq).trim() : '';
+        if (!WORKFLOW_KEYS.includes(key))
+            throw new Error(`Unknown workflow setting "${key || pair}". Known: ${WORKFLOW_KEYS.join(', ')}.`);
+        const value = pair.slice(eq + 1).trim();
+        next[key] = value ? (key === 'workspace' ? path.resolve(value) : value) : undefined;
+    }
+    for (const k of Object.keys(next))
+        if (next[k] === undefined)
+            delete next[k];
+    return workflowRawSchema.parse(next);
+}
+function pickOrg(raw, wanted) {
+    const orgs = listOrgs(raw);
+    if (wanted) {
+        if (!orgs.includes(wanted))
+            throw new Error(`Organization "${wanted}" not found in config. Known orgs: ${orgs.join(', ') || '(none)'}`);
+        return wanted;
+    }
+    if (orgs.length === 1)
+        return orgs[0];
+    throw new Error(orgs.length ? `Several orgs configured (${orgs.join(', ')}): pass --org.` : 'No org configured: run `jirallm init` first.');
+}
+export function runWorkflow(opts) {
+    const configPath = opts.configPath ?? resolveConfigPath();
+    const raw = readConfig(configPath);
+    const org = pickOrg(raw, opts.org);
+    let w = raw.orgs?.[org]?.workflow ?? {};
+    if (opts.set?.length) {
+        w = applyWorkflowSettings(w, opts.set);
+        const orgs = { ...(raw.orgs ?? {}) };
+        const { workflow: _old, ...rest } = orgs[org];
+        orgs[org] = Object.keys(w).length ? { ...rest, workflow: w } : rest;
+        writeConfig({ ...raw, orgs }, configPath);
+    }
+    if (opts.json) {
+        console.log(JSON.stringify({ org, workflow: w }, null, 2));
+        return;
+    }
+    console.log(describeWorkflow(org, w));
+}
+//# sourceMappingURL=workflow.js.map

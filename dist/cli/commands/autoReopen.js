@@ -1,0 +1,189 @@
+/**
+ * `watch --auto-reopen`: reopens a closed Claude session by itself when news for it needs action, so
+ * the user does not have to decide whether a "closed session with news" is worth opening (2026-12-11).
+ * Worth it: CI failed, review threads waiting, changes requested, a new reply, comment or Slack tag.
+ * Not worth it: merges and approvals (history; the session's ticket flow picks those up when it next runs).
+ * The session starts with a prompt (WAKE_PROMPT) that has it handle the news: the prompt hook hands it
+ * the changes. It still asks the user what needs them (a question reaches the phone), and `--auto-close`
+ * ends it again once it is done or idle.
+ * Guards: once per session per set of news, at most MAX_PER_ROUND per watch round, none while
+ * MAX_RUNNING sessions already run, and one session per news line (two sessions following the same PR
+ * do not both reopen for its failed CI).
+ */
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
+import { AUTO_REOPEN_STATE, closedSessionNews, stampOf } from './closedSessions.js';
+import { openJirallmWindow } from './resume.js';
+import { sessionCwd } from './notify.js';
+import { claudeSessions } from './sessions.js';
+import { overBudget } from './usage.js';
+/** News that needs the session to do something (an author push = re-review for a review session); merges and approvals are left out. */
+export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
+export const MAX_PER_ROUND = 2;
+export const MAX_RUNNING = 8;
+/** A session started this recently is not reopened: its first prompt is that news. */
+export const JUST_STARTED_MS = 10 * 60_000;
+const STATE = AUTO_REOPEN_STATE;
+/** On the first run, news of the last few hours counts (what the user just saw listed); older stays quiet. */
+const FIRST_RUN_LOOKBACK_MS = 12 * 3600_000;
+/** A wake marker older than this is stale (the terminal never started). */
+const WAKE_FRESH_MS = 3600_000;
+/** The first prompt of a session jirallm reopened. No ticket keys: the prompt hook adds the changes. */
+export const WAKE_PROMPT = 'jirallm reopened this session by itself because news arrived that may need action (the changes come with this prompt). ' +
+    'Handle what you can within your usual rules and ask me only what really needs me. If nothing needs doing, say so in one line.';
+const wakeFile = (sessionsDir, id) => path.join(sessionsDir, `${id}.wake`);
+/** The first prompt of a pinned project jirallm started for the workday. */
+export const DAY_PROMPT = 'jirallm started this pinned project for the workday. Check what came in since you last worked on it, plan today\'s work from the project\'s own plan, ' +
+    'and carry on with it. Ask me only what really needs me.';
+/** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT (DAY_PROMPT for a project's workday start). */
+export function markWake(id, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now(), kind = 'news') {
+    writeFileSync(wakeFile(sessionsDir, id), `${kind === 'day' ? 'day ' : ''}${new Date(now).toISOString()}`);
+}
+/** For `jirallm resume`: the first prompt of a session jirallm reopened, or '' (the marker is taken once). */
+export function takeWakePrompt(id, sessionsDir, now = Date.now()) {
+    const f = wakeFile(sessionsDir, id);
+    try {
+        const fresh = now - statSync(f).mtimeMs < WAKE_FRESH_MS;
+        const day = readFileSync(f, 'utf8').startsWith('day');
+        unlinkSync(f);
+        return fresh ? (day ? DAY_PROMPT : WAKE_PROMPT) : '';
+    }
+    catch {
+        return '';
+    }
+}
+/** Whether this session was reopened by --auto-reopen (the marker is taken once). */
+export function takeWake(id, sessionsDir, now = Date.now()) {
+    return !!takeWakePrompt(id, sessionsDir, now);
+}
+/** Workdays from DAY_FROM_HOUR to DAY_UNTIL_HOUR (local): a pinned project not yet worked on that day is started. */
+export const DAY_FROM_HOUR = 7;
+export const DAY_UNTIL_HOUR = 17;
+const localDay = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+/**
+ * The pinned projects to start for the workday (2026-12-16: the user had to come back to a long-running
+ * project each morning and ask "what next"). One that ran today, or was started today, is left alone; so
+ * is any outside workdays and work hours. Returns the ids to start (at most one per round) and the
+ * updated record of days.
+ */
+export function projectsToStart(sessions, started, running, now) {
+    const day = localDay(now);
+    const next = {};
+    const ids = [];
+    const workday = now.getDay() >= 1 && now.getDay() <= 5 && now.getHours() >= DAY_FROM_HOUR && now.getHours() < DAY_UNTIL_HOUR;
+    for (const s of sessions) {
+        if (!s.project)
+            continue;
+        // Worked on today (open now, or active earlier today): its day has begun.
+        if (s.running || localDay(new Date(s.lastActivity)) === day)
+            next[s.id] = day;
+        else if (started[s.id])
+            next[s.id] = started[s.id];
+        if (next[s.id] === day || !workday || ids.length || running >= MAX_RUNNING)
+            continue;
+        ids.push(s.id);
+        next[s.id] = day;
+    }
+    return { ids, started: next };
+}
+/** The closed sessions to reopen now, with the news that decides it. */
+export function sessionsToReopen(news, opened, running) {
+    if (running >= MAX_RUNNING)
+        return [];
+    const out = [];
+    const claimed = new Set();
+    for (const n of news) {
+        const lines = n.lines.filter((l) => ACTIONABLE.test(l) && !claimed.has(l));
+        if (!lines.length || !n.cwd)
+            continue;
+        lines.forEach((l) => claimed.add(l));
+        if (opened[n.id] === lines.join('\n'))
+            continue;
+        out.push({ news: n, lines });
+        if (out.length >= Math.min(MAX_PER_ROUND, MAX_RUNNING - running))
+            break;
+    }
+    return out;
+}
+/** One watch round: reopens the sessions whose news needs action; returns log lines. */
+export function autoReopenSessions(outputDir, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+    const stateFile = path.join(outputDir, STATE);
+    let state = {};
+    try {
+        state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {};
+    }
+    catch {
+        state = {};
+    }
+    const since = state.since ?? stampOf(now - FIRST_RUN_LOOKBACK_MS);
+    const opened = state.opened ?? {};
+    const sessions = claudeSessions(outputDir, 7, sessionsDir, now);
+    const running = sessions.filter((s) => s.running).length;
+    // A session started minutes ago (the triage just opened it on a tag) has that news in its first prompt:
+    // reopening it typed a second prompt into it (2026-12-17, #2456).
+    const startedLately = (id) => {
+        try {
+            return now - statSync(path.join(sessionsDir, `${id}.start`)).mtimeMs < JUST_STARTED_MS;
+        }
+        catch {
+            return false;
+        }
+    };
+    // A pinned project over its token caps (`jirallm pin --budget-day/--budget-week`) is not started by
+    // jirallm: news and its workday wait (2026-12-17: a side project used most of the limit the day job shares).
+    // Logged once a day per project. Ticket sessions are never held back.
+    const lines = [];
+    const over = opts.overBudget ?? ((cwd) => overBudget(cwd, { now }));
+    const held = {};
+    const today = localDay(new Date(now));
+    const projects = new Set(sessions.filter((s) => s.project).map((s) => s.id));
+    const holds = (id, title, cwd) => {
+        if (!projects.has(id))
+            return false;
+        const why = over(cwd || sessionCwd(id, sessionsDir));
+        if (!why)
+            return false;
+        if (state.held?.[id] !== today)
+            lines.push(`holding project "${title}" (#${id.slice(0, 4)}): over its token budget (${why})`);
+        held[id] = today;
+        return true;
+    };
+    const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id) && !holds(n.id, n.title, n.cwd));
+    // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
+    const withNews = new Set(news.map((n) => n.id));
+    for (const id of Object.keys(opened))
+        if (!withNews.has(id))
+            delete opened[id];
+    const due = sessionsToReopen(news, opened, running);
+    const open = opts.open ?? defaultOpen();
+    for (const { news: n, lines: why } of due) {
+        markWake(n.id, sessionsDir, now);
+        open(n.id, n.cwd, n.title);
+        opened[n.id] = why.join('\n');
+        lines.push(`reopening "${n.title}" (#${n.id.slice(0, 4)}): ${why.slice(0, 2).join('; ')}`);
+    }
+    // A pinned project starts its workday by itself (after the news above, which may already have opened it).
+    const reopened = new Set(due.map((d) => d.news.id));
+    const day = projectsToStart(sessions.filter((s) => !held[s.id] && !(s.project && !reopened.has(s.id) && !s.running && holds(s.id, s.title, ''))).map((s) => (reopened.has(s.id) ? { ...s, running: true } : s)), state.days ?? {}, running + due.length, new Date(now));
+    for (const id of day.ids) {
+        const s = sessions.find((x) => x.id === id);
+        const cwd = sessionCwd(id, sessionsDir);
+        if (!cwd)
+            continue;
+        markWake(id, sessionsDir, now, 'day');
+        open(id, cwd, s.title);
+        lines.push(`starting the workday of project "${s.title}" (#${id.slice(0, 4)})`);
+    }
+    writeFileSync(stateFile, JSON.stringify({ since, opened, days: day.started, held }, null, 2));
+    return lines;
+}
+/** A VS Code terminal through the extension, else a terminal window. */
+function defaultOpen() {
+    const vscode = process.platform === 'win32' && extensionAvailable() && !installExtension();
+    return vscode ? (id, cwd, title) => openUri(resumeUri(id, cwd, title)) : (id, cwd, title) => openJirallmWindow(['resume', id], cwd, `claude: ${title.slice(0, 40)}`);
+}
+//# sourceMappingURL=autoReopen.js.map
