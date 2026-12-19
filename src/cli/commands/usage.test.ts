@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { calibrate, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { autoCaps, calibrate, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -130,5 +130,25 @@ describe('account limits', () => {
     // All projects in that span: 1700 + 5000 + 11000 units over 5 points.
     expect(unitsPerPercentFromSamples(samples, l.root)).toBe(17_700 / 5);
     expect(unitsPerPercentFromSamples(samples.slice(1), l.root)).toBeUndefined();
+  });
+
+  it('works "auto" caps out from the recorded limits and the other work, once a day', () => {
+    const l = logs();
+    const limits = tmp();
+    const cache = path.join(path.dirname(limits), 'auto-caps.json');
+    const resets = new Date(NOW + 3 * 24 * H).toISOString();
+    const sample = (at: number, week: number) => JSON.stringify({ at: new Date(at).toISOString(), week, five: 5, weekResets: resets });
+    // Only 10 h recorded: too little to go by.
+    writeFileSync(limits, [sample(NOW - 10 * H, 10), sample(NOW, 15)].join('\n') + '\n');
+    expect(autoCaps(l.folder, { now: NOW, root: l.root, limits, cache })).toBeUndefined();
+    // 30 h and 5 points: all projects used 1500 + 200 + 5000 units then → 1% ≈ 1340. A day later the other
+    // project's 5000 that Thursday is past other work: 90 x 1340 - 5 x 5000 = 95,600 for the week.
+    writeFileSync(limits, [sample(NOW - 30 * H, 10), sample(NOW, 15)].join('\n') + '\n');
+    expect(autoCaps(l.folder, { now: NOW, root: l.root, limits, cache })).toBeUndefined(); // cached for today
+    const a = autoCaps(l.folder, { now: NOW + 24 * H, root: l.root, limits, cache: cache + '2' });
+    expect(a).toMatchObject({ week: 95_600, day: 19_120, unitsPerPercent: 1340, otherWeekday: 5000, otherWeekend: 0 });
+    setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
+    // With the sample stale, the auto caps stand in: 7 days 12.7k (today 1.7k + 3 days ago 11k) is under 95.6k.
+    expect(gate(l.folder, { now: NOW + 24 * H, root: l.root, file: l.file, limits, cache: cache + '2' }).line).toMatch(/^OK: today 0k\/19k, 7 days 13k\/96k/);
   });
 });

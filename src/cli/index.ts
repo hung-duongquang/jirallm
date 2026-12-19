@@ -669,10 +669,17 @@ program
   .option('--every-stop', 'Also notify each time a turn you or a timer started ends, not only when it asks you something (a session you work with around the clock)')
   .option('--folder <dir>', 'Make <dir> a project folder of this workspace instead of pinning a session')
   .option('--workspace <dir>', 'With --folder: the jirallm workspace (default: the current directory)')
-  .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder; with a --budget option nothing else is changed): units such as 12M, or 5% of the weekly limit after `usage --calibrate`; "off" clears it. Over it, jirallm does not start or resume the project')
+  .option('--budget-day <cap>', 'Token cap per day for the project folder (--folder, else the current folder; with a --budget option nothing else is changed): units such as 12M, or 5% of the weekly limit after `usage --calibrate`, or "auto" (worked out each day from the recorded limits and what the other work uses); "off" clears it. Over it, jirallm does not start or resume the project')
   .option('--budget-week <cap>', 'Token cap per rolling 7 days, like --budget-day')
+  .option('--budget <auto>', 'Short for --budget-day auto --budget-week auto --budget-pace on: the account\'s limits decide, and caps from the history stand in when no recent reading exists')
   .option('--budget-pace <on|off>', 'Also hold the project while the account\'s weekly limit is used ahead of an even pace (90% of it plus 5 points) or the 5-hour window is at 70%; the status line records the limits')
-  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string }) => {
+  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string; budget?: string }) => {
+    if (opts.budget !== undefined) {
+      if (!/^auto$/i.test(opts.budget)) throw new Error('--budget takes "auto" (or set --budget-day/--budget-week yourself)');
+      opts.budgetDay ??= 'auto';
+      opts.budgetWeek ??= 'auto';
+      opts.budgetPace ??= 'on';
+    }
     try {
       if (opts.budgetDay !== undefined || opts.budgetWeek !== undefined || opts.budgetPace !== undefined) {
         const { setBudget, gate } = await import('./commands/usage.js');
@@ -720,7 +727,7 @@ program
       exitOnError(err);
     }
   })
-  .addHelpText('after', '\nExamples:\n  $ jirallm usage --all\n  $ jirallm usage --gate --project ~/side-project\n  $ jirallm usage --calibrate 42\n  $ jirallm pin --budget-day 5% --budget-week 20%\n');
+  .addHelpText('after', '\nExamples:\n  $ jirallm usage --all\n  $ jirallm usage --gate --project ~/side-project\n  $ jirallm usage --calibrate 42\n  $ jirallm pin --budget-day 5% --budget-week 20%\n  $ jirallm pin --folder ~/side-project --budget auto\n');
 
 program
   .command('handoff <session>')

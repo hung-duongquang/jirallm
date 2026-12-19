@@ -15,7 +15,7 @@ import path from 'node:path';
 
 const DAY_MS = 24 * 3600_000;
 
-/** day/week: units or "n%"; pace: hold the project while the account's weekly limit is used ahead of its pace. */
+/** day/week: units, "n%" or "auto" (worked out each day from the history, see autoCaps); pace: hold the project while the account's weekly limit is used ahead of its pace. */
 export type Cap = { day?: string; week?: string; pace?: boolean };
 export type Budgets = { caps: Record<string, Cap>; unitsPerPercent?: number; calibratedAt?: string };
 
@@ -139,15 +139,16 @@ function writeBudgets(b: Budgets, file = budgetsFile()) {
 /** "12M", "500k", "3000000" or "5%" → a stored cap value; throws on anything else. */
 export function parseCap(value: string): string {
   const v = value.trim();
+  if (/^auto$/i.test(v)) return 'auto';
   if (/^\d+(?:\.\d+)?%$/.test(v)) return v;
   const m = /^(\d+(?:\.\d+)?)\s*([kKmM]?)$/.exec(v);
   if (!m) throw new Error(`Not a cap: "${value}" (units such as 12M or 500k, or a % of the weekly limit such as 5%)`);
   return String(Math.round(Number(m[1]) * (m[2]?.toLowerCase() === 'm' ? 1e6 : m[2]?.toLowerCase() === 'k' ? 1e3 : 1)));
 }
 
-/** A cap in units; undefined when unset, or a % with no calibration yet. */
+/** A cap in units; undefined when unset, a % with no calibration yet, or "auto" (see autoCaps). */
 export function capUnits(cap: string | undefined, b: Budgets): number | undefined {
-  if (!cap) return undefined;
+  if (!cap || cap === 'auto') return undefined;
   if (cap.endsWith('%')) return b.unitsPerPercent ? Number(cap.slice(0, -1)) * b.unitsPerPercent : undefined;
   return Number(cap);
 }
@@ -293,20 +294,104 @@ export function unitsPerPercentFromSamples(samples: LimitSample[], root?: string
   return units > 0 ? units / (last.week! - first.week!) : undefined;
 }
 
+/*
+ * "auto" caps (2026-12-19): hand-set caps were guesses, about half of what the week left the side project.
+ * Each day jirallm works them out from the history: what 1% of the weekly limit costs in units (the recorded
+ * limits against all projects' units over the same hours), what the other work uses on a weekday and on a
+ * weekend day (the last 14 full days, days without use left out), and gives the project what is left of
+ * PACE_RESERVE of the week. The day cap is a fifth of that, so a day may take a weekday's share.
+ */
+export type AutoCaps = { day: number; week: number; unitsPerPercent: number; otherWeekday: number; otherWeekend: number; hours: number };
+/** Recorded limits must cover this much time, and at least AUTO_MIN_POINTS of the week, before auto caps count. */
+export const AUTO_MIN_SPAN_MS = DAY_MS;
+export const AUTO_MIN_POINTS = 2;
+export const autoCapsFile = () => path.join(os.homedir(), '.config', 'jirallm', 'auto-caps.json');
+
+/** Units per % over every week window the samples cover (first to last sample of each), with the hours covered. */
+export function unitsPerPercentHistory(samples: LimitSample[], root?: string): { unitsPerPercent: number; hours: number; points: number } | undefined {
+  const windows = new Map<string, LimitSample[]>();
+  for (const s of samples) if (typeof s.week === 'number' && s.weekResets) windows.set(s.weekResets, [...(windows.get(s.weekResets) ?? []), s]);
+  let units = 0;
+  let points = 0;
+  let ms = 0;
+  const all = logDirs(undefined, root);
+  for (const w of windows.values()) {
+    const first = w[0];
+    const last = w.at(-1)!;
+    const d = last.week! - first.week!;
+    if (d <= 0) continue;
+    units += Object.values(usageByDay(all, Date.parse(first.at), Date.parse(last.at))).reduce((t, u) => t + u, 0);
+    points += d;
+    ms += Date.parse(last.at) - Date.parse(first.at);
+  }
+  return points > 0 && units > 0 ? { unitsPerPercent: units / points, hours: ms / 3600_000, points } : undefined;
+}
+
+/** The caps "auto" stands for today; undefined while the recorded limits are too few. Cached per local day. */
+export function autoCaps(folder: string, opts: { now?: number; root?: string; limits?: string; cache?: string } = {}): AutoCaps | undefined {
+  const now = opts.now ?? Date.now();
+  const today = localDay(now);
+  const key = folderKey(folder);
+  const cacheFile = opts.cache ?? autoCapsFile();
+  let cache: Record<string, { day: string; caps?: AutoCaps }> = {};
+  try {
+    cache = JSON.parse(readFileSync(cacheFile, 'utf8')) as typeof cache;
+  } catch {
+    cache = {};
+  }
+  if (cache[key]?.day === today) return cache[key].caps;
+  let caps: AutoCaps | undefined;
+  const h = unitsPerPercentHistory(readLimitSamples(opts.limits), opts.root);
+  if (h && h.hours * 3600_000 >= AUTO_MIN_SPAN_MS && h.points >= AUTO_MIN_POINTS) {
+    const start = new Date(now - 14 * DAY_MS);
+    start.setHours(0, 0, 0, 0);
+    const all = usageByDay(logDirs(undefined, opts.root), start.getTime());
+    const mine = usageByDay(logDirs(folder, opts.root), start.getTime());
+    const weekday: number[] = [];
+    const weekend: number[] = [];
+    for (let i = 1; i <= 14; i++) {
+      const t = now - i * DAY_MS;
+      const other = (all[localDay(t)] ?? 0) - (mine[localDay(t)] ?? 0);
+      if (other <= 0) continue;
+      const wd = new Date(t).getDay();
+      (wd === 0 || wd === 6 ? weekend : weekday).push(other);
+    }
+    const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+    const otherWeekday = mean(weekday);
+    const otherWeekend = mean(weekend);
+    const week = Math.max(0, 100 * PACE_RESERVE * h.unitsPerPercent - (5 * otherWeekday + 2 * otherWeekend));
+    caps = { day: Math.round(week / 5), week: Math.round(week), unitsPerPercent: h.unitsPerPercent, otherWeekday, otherWeekend, hours: h.hours };
+  }
+  try {
+    mkdirSync(path.dirname(cacheFile), { recursive: true });
+    writeFileSync(cacheFile, JSON.stringify({ ...cache, [key]: { day: today, caps } }, null, 2));
+  } catch {
+    // Computed again next time.
+  }
+  return caps;
+}
+
+/** One line on how the auto caps came about. */
+export const autoLine = (a: AutoCaps) =>
+  `auto: 1% of the week ≈ ${fmtUnits(a.unitsPerPercent)} (${Math.round(a.hours)} h of recorded limits), other work ≈ ${fmtUnits(a.otherWeekday)} a weekday and ${fmtUnits(a.otherWeekend)} a weekend day → week ${fmtUnits(a.week)}, day ${fmtUnits(a.day)}`;
+
 export type Gate = { over: boolean; capped: boolean; line: string };
 
 /** Whether `folder` is over its caps (units, and with pace on the account's limits); one line saying so. */
-export function gate(folder: string, opts: { now?: number; root?: string; file?: string; limits?: string } = {}): Gate {
+export function gate(folder: string, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string } = {}): Gate {
   const now = opts.now ?? Date.now();
   const b = readBudgets(opts.file);
   const cap = b.caps[folderKey(folder)];
-  const day = capUnits(cap?.day, b);
-  const week = capUnits(cap?.week, b);
+  const auto = cap?.day === 'auto' || cap?.week === 'auto' ? autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache }) : undefined;
+  const day = cap?.day === 'auto' ? auto?.day : capUnits(cap?.day, b);
+  const week = cap?.week === 'auto' ? auto?.week : capUnits(cap?.week, b);
   const sample = cap?.pace ? freshSample(now, opts.limits) : undefined;
   if (day === undefined && week === undefined && !sample) {
     const why = cap?.pace
       ? ' (pace on, but no fresh limits: an open Claude Code session with `jirallm status-line` records them)'
-      : (cap?.day ?? cap?.week)?.endsWith('%')
+      : cap?.day === 'auto' || cap?.week === 'auto'
+        ? ' (auto caps need a day of recorded limits: the status line records them)'
+        : (cap?.day ?? cap?.week)?.endsWith('%')
         ? ' (a % cap needs `jirallm usage --calibrate <percent>` first)'
         : '';
     return { over: false, capped: false, line: `OK: no cap for ${folder}${why}` };
@@ -331,7 +416,7 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
 }
 
 /** Why jirallm must not start this pinned project now ('' = go ahead). Never throws. */
-export function overBudget(folder: string | undefined, opts: { now?: number; root?: string; file?: string; limits?: string } = {}): string {
+export function overBudget(folder: string | undefined, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string } = {}): string {
   if (!folder) return '';
   try {
     if (!Object.keys(readBudgets(opts.file).caps).length) return '';
@@ -382,5 +467,9 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
   console.log(`Today ${fmtUnits(r.today)}${pct(r.today)}, rolling 7 days ${fmtUnits(r.week)}${pct(r.week)}`);
   if (sample) console.log(`Account limits (${new Date(sample.at).toLocaleString()}${Date.now() - Date.parse(sample.at) > SAMPLE_FRESH_MS ? ', stale' : ''}): ${paceCheck(sample).line}`);
   if (cap) console.log(`Caps: day ${cap.day ?? '-'}, week ${cap.week ?? '-'}, pace ${cap.pace ? 'on' : 'off'}  →  ${gate(folder!).line}`);
+  if (cap && (cap.day === 'auto' || cap.week === 'auto')) {
+    const a = autoCaps(folder!);
+    console.log(a ? autoLine(a) : 'auto: not yet, the recorded limits must cover a day and 2% of the week');
+  }
   return 0;
 }
