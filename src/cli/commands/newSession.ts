@@ -8,7 +8,7 @@
 // `jirallm new --start <token>`, which reads (and deletes) the file and hands the text to claude.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EXTENSION_ID, extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
@@ -72,11 +72,13 @@ export function takePrompt(token: string, dir = newPromptsDir()): string {
   }
 }
 
-export type NewOptions = { outputDir?: string; start?: string };
+export type NewOptions = { outputDir?: string; start?: string; folder?: string };
 
 /** `jirallm new [prompt]`: opens the terminal (VS Code, else a terminal window). */
 export function runNew(words: string[], opts: NewOptions = {}): string {
-  const workspace = path.dirname(path.resolve(opts.outputDir ?? './jira-export'));
+  // --folder: another project or a worktree (2026-12-20: asked from the phone in one session, for a session elsewhere).
+  const workspace = opts.folder ? path.resolve(opts.folder) : path.dirname(path.resolve(opts.outputDir ?? './jira-export'));
+  if (opts.folder && !existsSync(workspace)) throw new Error(`No such folder: ${workspace}`);
   const prompt = words.join(' ').trim();
   const token = savePrompt(prompt);
   if (extensionAvailable() && !installExtension()) {

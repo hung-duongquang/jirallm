@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NEW_TOKEN, newSessionUri, savePrompt, takePrompt } from './newSession.js';
+import { NEW_TOKEN, newSessionUri, runNew, savePrompt, takePrompt } from './newSession.js';
 
 describe('jirallm new', () => {
   let dir = '';
@@ -22,5 +22,9 @@ describe('jirallm new', () => {
   });
   it('puts only the token and workspace in the link', () => {
     expect(newSessionUri('0123456789abcdef', 'C:\\ws')).toBe('vscode://jirallm.jirallm-sessions/new?token=0123456789abcdef&cwd=C%3A%5Cws');
+  });
+
+  it("refuses a --folder that does not exist before opening anything", () => {
+    expect(() => runNew(["hi"], { folder: path.join(os.tmpdir(), "jirallm-no-such-folder-" + Date.now()) })).toThrow(/No such folder/);
   });
 });

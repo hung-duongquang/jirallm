@@ -2016,8 +2016,9 @@ program
   .command('new [prompt...]')
   .description('Start a new Claude session in a VS Code terminal of the workspace, with this first prompt (e.g. "/jirallm:implement ZOD-1234"); asked from the phone, it shows up in the Claude app once it starts (Remote Control at startup)')
   .option('--output-dir <path>', 'Export directory (the workspace is its parent)', './jira-export')
+  .option('--folder <dir>', 'Start it in this folder instead of the workspace (a worktree, or a pinned project such as ~/side-project)')
   .option('--start <token>', 'Internal: run in the new terminal, starts claude with the saved prompt')
-  .action(async (words: string[], opts: { outputDir?: string; start?: string }) => {
+  .action(async (words: string[], opts: { outputDir?: string; start?: string; folder?: string }) => {
     try {
       const { runNew, runNewStart } = await import('./commands/newSession.js');
       if (opts.start) await runNewStart(opts.start, opts);
