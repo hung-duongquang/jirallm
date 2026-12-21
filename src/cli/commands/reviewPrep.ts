@@ -56,6 +56,29 @@ export function listReviewRequests(): ReviewRequest[] {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/** "owner/repo#123" (lowercased) for a PR link, the key the Slack asks are matched on. */
+export const prKey = (url: string) => {
+  const m = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i.exec(url);
+  return m ? `${m[1]!.toLowerCase()}#${m[2]}` : '';
+};
+
+/**
+ * PRs a colleague asked for a review of in Slack the last two days (a PR link in a message): a teammate is
+ * waiting on those, so they are prepared first. Linh asked in Team 3 devs for #3747, and review prep went on
+ * with older PRs oldest first (2026-12-21). Never throws.
+ */
+export async function slackAskedPrs(client: { search: (q: string, max: number) => Promise<{ matches: { text?: string }[] }> }, now = Date.now()): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    const since = new Date(now - 2 * 24 * 3600_000).toISOString().slice(0, 10);
+    const { matches } = await client.search(`"github.com" "pull" after:${since}`, 100);
+    for (const m of matches) for (const u of (m.text ?? '').match(/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/gi) ?? []) out.add(prKey(u));
+  } catch {
+    // Without Slack: the plain order.
+  }
+  return out;
+}
+
 /** Starts the session in a VS Code terminal of the workspace (else a terminal window), under a known id. */
 function startSession(workspace: string, prompt: string, name: string, sessionId: string, model?: string): void {
   const token = savePrompt(prompt, newPromptsDir(), { sessionId, name, ...(model && { model }) });
@@ -81,6 +104,8 @@ export type PrepDeps = {
   list?: () => ReviewRequest[];
   start?: (prompt: string, name: string, sessionId: string) => void;
   running?: (sessionId: string) => boolean;
+  /** prKey()s of PRs asked for in Slack: first in line, and prepared on a normal level too (not on hold). */
+  asked?: Set<string>;
   /** working: mid-turn; waiting: stopped on a question the user has not answered. */
   state?: (sessionId: string) => 'working' | 'waiting' | 'idle';
   now?: number;
@@ -89,7 +114,9 @@ export type PrepDeps = {
 /** One watch round: at most one new preparation session; returns log lines. Never throws. */
 export function reviewPrepRound(outputDir: string, deps: PrepDeps): string[] {
   try {
-    if (deps.level() !== 'ramp') return [];
+    const level = deps.level();
+    const asked = deps.asked ?? new Set<string>();
+    if (level !== 'ramp' && !(level === 'normal' && asked.size)) return [];
     const file = path.join(outputDir, STATE);
     let state: PrepState = {};
     try {
@@ -104,7 +131,9 @@ export function reviewPrepRound(outputDir: string, deps: PrepDeps): string[] {
     const live = Object.values(state).filter((s) => running(s.session)).map((s) => stateOf(s.session));
     if (live.filter((s) => s === 'working').length >= PREP_MAX_RUNNING) return [];
     if (live.filter((s) => s === 'waiting').length >= PREP_MAX_WAITING) return [];
-    const next = (deps.list ?? listReviewRequests)().find((p) => !state[p.url]);
+    const waiting = (deps.list ?? listReviewRequests)().filter((p) => !state[p.url]);
+    // Asked for in Slack first; on a normal level only those.
+    const next = waiting.find((p) => asked.has(prKey(p.url))) ?? (level === 'ramp' ? waiting[0] : undefined);
     if (!next) return [];
     const session = randomUUID();
     const name = `Review prep: PR #${next.number} ${next.repo.split('/').pop() ?? ''} · #${session.slice(0, 4)}`;
@@ -112,7 +141,7 @@ export function reviewPrepRound(outputDir: string, deps: PrepDeps): string[] {
     (deps.start ?? ((p, n, id) => startSession(workspace, p, n, id, prepModel())))(reviewPrepPrompt(next.url), name, session);
     state[next.url] = { at: new Date(deps.now ?? Date.now()).toISOString(), session };
     writeFileSync(file, JSON.stringify(state, null, 2));
-    return [`review prep: started "${name}" for ${next.url} (the week has spare room)`];
+    return [`review prep: started "${name}" for ${next.url} (${asked.has(prKey(next.url)) ? 'asked for in Slack' : 'the week has spare room'})`];
   } catch (err) {
     return [`review prep: skipped (${String(err instanceof Error ? err.message : err).split('\n')[0]})`];
   }

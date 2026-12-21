@@ -48,3 +48,21 @@ describe('reviewPrepRound', () => {
     expect(p).toMatch(/Shall I post this review on GitHub\?'?$/);
   });
 });
+
+describe('Slack-asked PRs', () => {
+  it('prepares a PR a colleague asked for in Slack first, and on a normal level only those', async () => {
+    const { slackAskedPrs } = await import('./reviewPrep.js');
+    const asked = await slackAskedPrs({ search: async () => ({ matches: [{ text: '<https://github.com/o/r/pull/9|github.com/o/r/pull/9> review pr này giúp em với ạ' }] }) });
+    expect([...asked]).toEqual(['o/r#9']);
+    const out = mkdtempSync(path.join(os.tmpdir(), 'jl-prep-'));
+    const list = () => [pr(1, '2026-12-01'), pr(9, '2026-12-21')];
+    const started: string[] = [];
+    const start = (p: string) => started.push(p.split('\n')[0]!);
+    expect(reviewPrepRound(out, { level: () => 'normal', list, start, running: () => false, asked })[0]).toMatch(/asked for in Slack/);
+    expect(started).toEqual(['/jirallm:review https://github.com/o/r/pull/9']);
+    // Normal level, nothing else asked for: nothing more.
+    reviewPrepRound(out, { level: () => 'normal', list, start, running: () => false, asked });
+    expect(started).toHaveLength(1);
+    expect(reviewPrepRound(out, { level: () => 'hold', list, start, running: () => false, asked })).toEqual([]);
+  });
+});
