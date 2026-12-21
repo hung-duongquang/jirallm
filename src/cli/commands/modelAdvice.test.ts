@@ -2,6 +2,9 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+
+// These tests pace the week over all its hours; the working-hours pace has its own test.
+process.env.JIRALLM_WORK_HOURS = '0-24';
 import { modelAdvice, parseUsageScreen, readUsageScreen } from './modelAdvice.js';
 
 const SCREEN = `You are currently using your subscription to power your Claude Code usage
@@ -22,7 +25,7 @@ describe('modelAdvice', () => {
   it('picks Fable while its own week is spare, the default once it is used up', () => {
     const s = parseUsageScreen(SCREEN)!;
     expect(modelAdvice(s, RESETS, NOW).model).toBe('fable');
-    expect(modelAdvice(s, RESETS, NOW).line).toMatch(/^MODEL: fable \(its own week 4% used, 62% of the week gone/);
+    expect(modelAdvice(s, RESETS, NOW).line).toMatch(/^MODEL: fable \(its own week 4% used, 62% of the week's working hours gone/);
     expect(modelAdvice({ ...s, models: { fable: 50 } }, RESETS, NOW).model).toBeUndefined();
     expect(modelAdvice(undefined, RESETS, NOW).line).toMatch(/^MODEL: default/);
   });

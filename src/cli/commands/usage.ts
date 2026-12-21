@@ -293,9 +293,57 @@ export function freshSample(now = Date.now(), file = limitsFile()): LimitSample 
 }
 
 /** The % of the 7-day window an even pace allows by now (reserve and headroom applied); undefined without a reset time. */
+/**
+ * Working hours (2026-12-21): the week's use happens on weekdays between these hours (local time), not
+ * evenly over 168 hours; the pace and the ramp count only them. JIRALLM_WORK_HOURS="8-17" (default),
+ * "0-24" for an even week.
+ */
+export function workHours(): { start: number; end: number; weekends: boolean } {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(process.env.JIRALLM_WORK_HOURS ?? '');
+  const start = m ? Number(m[1]) : 8;
+  const end = m ? Number(m[2]) : 17;
+  // "0-24" means every hour of every day.
+  return start < end && end <= 24 ? { start, end, weekends: start === 0 && end === 24 } : { start: 8, end: 17, weekends: false };
+}
+
+/** Working milliseconds between two times. */
+export function workMs(from: number, to: number, hours = workHours()): number {
+  let total = 0;
+  for (let t = from; t < to; ) {
+    const d = new Date(t);
+    const next = new Date(d);
+    next.setHours(24, 0, 0, 0);
+    const dayEnd = Math.min(next.getTime(), to);
+    if (hours.weekends || (d.getDay() !== 0 && d.getDay() !== 6)) {
+      const open = new Date(d).setHours(hours.start, 0, 0, 0);
+      const close = new Date(d).setHours(hours.end, 0, 0, 0);
+      total += Math.max(0, Math.min(dayEnd, close) - Math.max(t, open));
+    }
+    t = dayEnd;
+  }
+  return total;
+}
+
+/** How much of the week's working time has gone (0..1); the wall clock when the week has none. */
+export function weekElapsed(resets: number, now: number): number {
+  const start = resets - 7 * DAY_MS;
+  const all = workMs(start, resets);
+  const frac = all > 0 ? workMs(start, Math.min(now, resets)) / all : (now - start) / (7 * DAY_MS);
+  return Math.min(1, Math.max(0, frac));
+}
+
+/** The week's % used per hour over the last 45 min to 3 h of samples (same week window); undefined without one. */
+export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date.now()): number | undefined {
+  if (typeof latest.week !== 'number') return undefined;
+  const at = Date.parse(latest.at);
+  const old = samples.find((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000 && at - Date.parse(x.at) >= 45 * 60_000);
+  if (!old || now - at > 3600_000) return undefined;
+  return Math.max(0, (latest.week - old.week!) / ((at - Date.parse(old.at)) / 3600_000));
+}
+
 export function paceAllowance(s: LimitSample, now = Date.now()): number | undefined {
   if (!s.weekResets) return undefined;
-  const elapsed = Math.min(1, Math.max(0, 1 - (Date.parse(s.weekResets) - now) / (7 * DAY_MS)));
+  const elapsed = weekElapsed(Date.parse(s.weekResets), now);
   return Math.min(100, 100 * elapsed * PACE_RESERVE + PACE_HEADROOM);
 }
 
@@ -453,7 +501,15 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
  */
 export const RAMP_SPARE = 15;
 export const RAMP_FIVE_MAX = 50;
-export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string };
+export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string; burn?: number; target?: number };
+
+/**
+ * The side project goes first (user, 2026-12-21: "prioritize side-income a bit more … don't make it too
+ * crazy"): it keeps ramping until the last hour ran SIDE_PRIORITY x the even rate, while spare-room review
+ * prep starts only below PREP_SHARE x that rate, so it fills what the side project leaves.
+ */
+export const SIDE_PRIORITY = 1.25;
+export const PREP_SHARE = 0.7;
 
 export function headroom(
   folder: string,
@@ -483,20 +539,41 @@ export function headroom(
   const reserve = units / a.unitsPerPercent;
   const spare = 100 * PACE_RESERVE - sample.week - reserve;
   const five = sample.five ?? 0;
-  const level = spare >= RAMP_SPARE && five < RAMP_FIVE_MAX ? 'ramp' : 'normal';
+  // Spread the spare part over the working hours left: ramp only while the last hour used less than that
+  // rate. Review prep and the side project used 8 points in under two hours (2026-12-21), which would have
+  // spent the week's spare by the next afternoon and then held everything until the reset.
+  const hoursLeft = workMs(now, resets) / 3600_000;
+  // The last hour's use includes the day job's, so the aim does too.
+  const target = hoursLeft > 0 ? Math.max(0, spare + reserve) / hoursLeft : undefined;
+  const burn = burnRate(readLimitSamples(opts.limits), sample, now);
+  const fast = target !== undefined && burn !== undefined && burn > target * SIDE_PRIORITY;
+  const level = spare >= RAMP_SPARE && five < RAMP_FIVE_MAX && !fast ? 'ramp' : 'normal';
+  const rate = target === undefined ? '' : `; aim ≤ ${(target * SIDE_PRIORITY).toFixed(1)}%/working hour (day job included) over ${hoursLeft.toFixed(0)} h left${burn === undefined ? '' : `, last hour ${burn.toFixed(1)}%${fast ? ' (too fast: normal until it slows)' : ''}`}`;
   const when = new Date(resets).toLocaleString();
-  const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}); 5-hour ${five.toFixed(0)}%`;
-  return { level, spare, reserve, line: `LEVEL: ${level} (${why})` };
+  const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}); 5-hour ${five.toFixed(0)}%${rate}`;
+  return { level, spare, reserve, burn, target, line: `LEVEL: ${level} (${why})` };
 }
 
 /** The account's level now, from the first pinned project with pace on (its folder recorded by `pin --budget…`); normal without one. */
 export function accountLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
+  return accountHeadroom(opts).level;
+}
+
+/** accountLevel with the numbers behind it. */
+export function accountHeadroom(opts: { now?: number; file?: string } = {}): Headroom {
   try {
     const cap = Object.values(readBudgets(opts.file).caps).find((c) => c.pace && c.folder);
-    return cap ? headroom(cap.folder!, { now: opts.now, file: opts.file }).level : 'normal';
+    return cap ? headroom(cap.folder!, { now: opts.now, file: opts.file }) : { level: 'normal', line: '' };
   } catch {
-    return 'normal';
+    return { level: 'normal', line: '' };
   }
+}
+
+/** The level for spare-room review prep: ramp only while the last hour left the side project its share. */
+export function prepLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
+  const h = accountHeadroom(opts);
+  if (h.level !== 'ramp') return h.level;
+  return h.burn !== undefined && h.target !== undefined && h.burn > h.target * PREP_SHARE ? 'normal' : 'ramp';
 }
 
 /** Why jirallm must not start this pinned project now ('' = go ahead). Never throws. */

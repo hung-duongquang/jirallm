@@ -10,11 +10,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { weekElapsed } from './usage.js';
 
 export type UsageScreen = { at: string; session?: number; week?: number; models: Record<string, number> };
 
 export const SCREEN_MAX_AGE_MS = 15 * 60_000;
-const WEEK_MS = 7 * 24 * 3600_000;
 /** A model's own week counts as spare while it is this many points below 90% of an even pace. */
 export const MODEL_SPARE_MARGIN = 10;
 
@@ -76,11 +76,11 @@ export type ModelAdvice = { model?: string; line: string };
 export function modelAdvice(screen: UsageScreen | undefined, weekResets: string | undefined, now = Date.now()): ModelAdvice {
   if (!screen || !Object.keys(screen.models).length) return { line: 'MODEL: default (no per-model week on the /usage screen)' };
   const resets = weekResets ? Date.parse(weekResets) : NaN;
-  const elapsed = Number.isNaN(resets) ? undefined : Math.min(1, Math.max(0, 1 - (resets - now) / WEEK_MS));
+  const elapsed = Number.isNaN(resets) ? undefined : weekElapsed(resets, now);
   const pace = elapsed === undefined ? undefined : 100 * elapsed * 0.9;
   const order = Object.keys(screen.models).sort((a, b) => (a === 'fable' ? -1 : b === 'fable' ? 1 : 0));
   const parts = order.map((m) => `${m} ${screen.models[m]}%`).join(', ');
-  const paceText = pace === undefined ? 'pace unknown' : `${(100 * elapsed!).toFixed(0)}% of the week gone`;
+  const paceText = pace === undefined ? 'pace unknown' : `${(100 * elapsed!).toFixed(0)}% of the week's working hours gone`;
   for (const m of order) {
     const used = screen.models[m]!;
     if (pace !== undefined ? used <= pace - MODEL_SPARE_MARGIN : used < 50) {

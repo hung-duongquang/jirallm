@@ -2,7 +2,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+
+// These tests pace the week over all its hours; the working-hours pace has its own test.
+process.env.JIRALLM_WORK_HOURS = '0-24';
+import { burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -177,5 +180,29 @@ describe('account limits', () => {
     expect(headroom(l.folder, o).level).toBe('hold');
     // No recent reading: normal.
     expect(headroom(l.folder, { ...o, now: NOW + 7 * H }).level).toBe('normal');
+  });
+});
+
+describe('working hours', () => {
+  it('paces the week by weekday working hours and measures the last hour of use', () => {
+    const was = process.env.JIRALLM_WORK_HOURS;
+    process.env.JIRALLM_WORK_HOURS = '8-17';
+    try {
+      const mon = new Date(2026, 11, 21, 0, 0, 0).getTime(); // Monday
+      const h = 3600_000;
+      expect(workMs(mon, mon + 24 * h)).toBe(9 * h);
+      expect(workMs(mon - 2 * 24 * h, mon)).toBe(0); // the weekend
+      // The week from Thursday 05:00: Thu 9 + Fri 9 + Mon 9 + Tue 9 + Wed 9 = 45 working hours.
+      const resets = new Date(2026, 11, 24, 5, 0, 0).getTime();
+      expect(weekElapsed(resets, new Date(2026, 11, 21, 12, 30).getTime())).toBeCloseTo((18 + 4.5) / 45, 3);
+      // Nights don't move the pace.
+      expect(weekElapsed(resets, new Date(2026, 11, 21, 23, 0).getTime())).toBeCloseTo(weekElapsed(resets, new Date(2026, 11, 22, 7, 0).getTime()), 6);
+      const at = (min: number, week: number) => ({ at: new Date(mon + 14 * h + min * 60_000).toISOString(), week, weekResets: 'r' });
+      const samples = [at(0, 25), at(30, 27), at(90, 30)];
+      expect(burnRate(samples, samples[2]!, mon + 14 * h + 91 * 60_000)).toBeCloseTo(3.33, 1);
+      expect(burnRate([samples[2]!], samples[2]!, mon + 14 * h + 91 * 60_000)).toBeUndefined();
+    } finally {
+      process.env.JIRALLM_WORK_HOURS = was;
+    }
   });
 });

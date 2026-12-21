@@ -1358,14 +1358,14 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       // Spare room in the week (level ramp): prepare a waiting review in a session of its own (reviewPrep.ts).
       if (opts.autoReopen && !opts.dryRun) {
         const { reviewPrepRound, slackAskedPrs } = await import('./reviewPrep.js');
-        const { accountLevel } = await import('./usage.js');
+        const { prepLevel } = await import('./usage.js');
         let asked = new Set<string>();
         try {
           asked = await slackAskedPrs(new SlackClient(await loadSlackAuth()));
         } catch {
           // No Slack: the plain order.
         }
-        for (const l of reviewPrepRound(outputDir, { level: () => accountLevel(), asked })) console.log(`${stamp} ${l}`);
+        for (const l of reviewPrepRound(outputDir, { level: () => prepLevel(), asked })) console.log(`${stamp} ${l}`);
       }
     }
     const lastSlack = existsSync(slackMarker) ? Date.parse(readFileSync(slackMarker, 'utf8').trim()) : NaN;
