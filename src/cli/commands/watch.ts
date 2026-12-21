@@ -1308,6 +1308,8 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
         writeFileSync(jiraMarker, new Date().toISOString());
       }
       if (opts.forMe && !opts.dryRun) changes.push(...(await forMeChanges(outputDir, profile)));
+      // The day job's load (open tickets, reviews asked), for how much a pinned side project may use (usage.ts headroom).
+      if (!opts.dryRun) await (await import('./workload.js')).recordWorkload(profile);
     }
     const lastSlack = existsSync(slackMarker) ? Date.parse(readFileSync(slackMarker, 'utf8').trim()) : NaN;
     if (watchSlack && !(Date.now() - lastSlack < slackEvery * 60_000 - 30_000)) {

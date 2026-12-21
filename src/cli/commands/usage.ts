@@ -12,6 +12,7 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { workloadFactor } from './workload.js';
 
 const DAY_MS = 24 * 3600_000;
 
@@ -415,6 +416,52 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
   return over.length ? { over: true, capped: true, line: `OVER BUDGET: ${over.join('; ')}` } : { over: false, capped: true, line: `OK: ${parts.join('; ')}` };
 }
 
+/*
+ * Headroom (2026-12-21): the gate only brakes. With the week at 23% against a 59% pace and the reset three days
+ * off, the side project kept to one item per cycle and most of the week went unused. The level tells it how
+ * hard to work: the spare part of the week until the reset is PACE_RESERVE of it, minus what is used, minus
+ * what the day job is expected to use until then (its usual weekday and weekend use from autoCaps, weekdays
+ * scaled by the Jira workload factor). ramp: at least RAMP_SPARE points spare and the 5-hour window below
+ * RAMP_FIVE_MAX; hold: over the gate; normal otherwise, or without the history to judge.
+ */
+export const RAMP_SPARE = 15;
+export const RAMP_FIVE_MAX = 50;
+export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string };
+
+export function headroom(
+  folder: string,
+  opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number; why: string } } = {}
+): Headroom {
+  const now = opts.now ?? Date.now();
+  const g = gate(folder, opts);
+  if (g.over) return { level: 'hold', line: `LEVEL: hold (${g.line.replace(/^OVER BUDGET: /, '')})` };
+  const sample = freshSample(now, opts.limits);
+  if (!sample || typeof sample.week !== 'number' || !sample.weekResets) return { level: 'normal', line: 'LEVEL: normal (no recent reading of the account limits)' };
+  const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
+  if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
+  const w = opts.factor ?? workloadFactor(now, opts.workload);
+  // The day job's use from now to the reset, day by day (the rest of today, then whole days).
+  const resets = Date.parse(sample.weekResets);
+  let units = 0;
+  for (let t = now; t < resets; ) {
+    const d = new Date(t);
+    const end = new Date(d);
+    end.setHours(24, 0, 0, 0);
+    const until = Math.min(end.getTime(), resets);
+    const part = (until - t) / DAY_MS;
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    units += part * (weekend ? a.otherWeekend : a.otherWeekday * w.factor);
+    t = until;
+  }
+  const reserve = units / a.unitsPerPercent;
+  const spare = 100 * PACE_RESERVE - sample.week - reserve;
+  const five = sample.five ?? 0;
+  const level = spare >= RAMP_SPARE && five < RAMP_FIVE_MAX ? 'ramp' : 'normal';
+  const when = new Date(resets).toLocaleString();
+  const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}); 5-hour ${five.toFixed(0)}%`;
+  return { level, spare, reserve, line: `LEVEL: ${level} (${why})` };
+}
+
 /** Why jirallm must not start this pinned project now ('' = go ahead). Never throws. */
 export function overBudget(folder: string | undefined, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string } = {}): string {
   if (!folder) return '';
@@ -450,7 +497,9 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
   if (opts.gate) {
     if (!folder) throw new Error('--gate checks one project folder (--project, default the current folder)');
     const g = gate(folder);
+    // The level for the project's timers: ramp (spare room this week), normal, or hold.
     console.log(g.line);
+    if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) console.log(headroom(folder).line);
     return g.over ? 2 : 0;
   }
   const r = usageReport(folder, { days: opts.days ? Number(opts.days) : undefined });
@@ -471,5 +520,6 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     const a = autoCaps(folder!);
     console.log(a ? autoLine(a) : 'auto: not yet, the recorded limits must cover a day and 2% of the week');
   }
+  if (cap?.pace) console.log(headroom(folder!).line);
   return 0;
 }

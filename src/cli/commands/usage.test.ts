@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { autoCaps, calibrate, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -150,5 +150,30 @@ describe('account limits', () => {
     setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
     // With the sample stale, the auto caps stand in: 7 days 12.7k (today 1.7k + 3 days ago 11k) is under 95.6k.
     expect(gate(l.folder, { now: NOW + 24 * H, root: l.root, file: l.file, limits, cache: cache + '2' }).line).toMatch(/^OK: today 0k\/19k, 7 days 13k\/96k/);
+  });
+
+
+  it('tells the project to ramp up when the week has room after the day job, normal when tight, hold when over', () => {
+    const l = logs();
+    const limits = tmp();
+    const cache = path.join(path.dirname(limits), 'auto-caps.json');
+    const resets = new Date(NOW + 3 * 24 * H).toISOString();
+    const at = (t: number, week: number, five = 5) => JSON.stringify({ at: new Date(t).toISOString(), week, five, weekResets: resets });
+    setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
+    const o = { now: NOW, root: l.root, file: l.file, limits, cache, factor: { factor: 1, why: 'test' } };
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 15)].join('\n') + '\n');
+    // 1% ≈ 1340 units, no other work: nothing kept for the day job, 90 - 15 = 75 points spare.
+    const r = headroom(l.folder, o);
+    expect(r).toMatchObject({ level: 'ramp' });
+    expect(r.spare).toBeCloseTo(75, 0);
+    expect(r.line).toMatch(/^LEVEL: ramp \(~75% of the week/);
+    // The 5-hour window busy: normal.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 15, 60)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).toBe('normal');
+    // Over the pace: hold.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 80)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).toBe('hold');
+    // No recent reading: normal.
+    expect(headroom(l.folder, { ...o, now: NOW + 7 * H }).level).toBe('normal');
   });
 });
