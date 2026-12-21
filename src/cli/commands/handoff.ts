@@ -19,17 +19,20 @@ import { shownTitle } from './sessions.js';
 /** Context size (tokens) from which a pinned project hands off at the end of a turn. */
 export const HANDOFF_TOKENS = 150_000;
 /** The marks that make a session the project: they move to the new session. */
-const CARRIED = ['project', 'everystop', 'follow'] as const;
+const CARRIED = ['project', 'everystop', 'follow', 'note'] as const;
+/** A handoff note's file name: HANDOFF.md, or a project's own (HANDOFF-bike.md) when two share a folder. */
+export const NOTE_NAME = /^HANDOFF[\w.-]*\.md$/;
 
 const SESSION_ID = /^[0-9a-f-]{8,}$/i;
 
 /** The new session's first prompt. No ticket keys, no thread text: only where to read on. */
-export function handoffPrompt(oldId: string): string {
+export function handoffPrompt(oldId: string, note = 'HANDOFF.md'): string {
   return [
     `You take over this project from the earlier session #${oldId.slice(0, 4)}, whose conversation had grown too long to carry on cheaply.`,
-    'Read HANDOFF.md in this folder first: the goal, the user\'s rules and decisions, the state and the next steps are there. Then carry on with its next step, under the same rules.',
-    'Set up again the timers HANDOFF.md lists (CronCreate, /loop): the earlier session deleted its own.',
-    'Keep HANDOFF.md current as you go: a later session takes over from it the same way.',
+    `Read ${note} in this folder first: the goal, the user's rules and decisions, the state and the next steps are there. Then carry on with its next step, under the same rules.`,
+    ...(note === 'HANDOFF.md' ? [] : ['Other HANDOFF*.md files in this folder belong to other projects with sessions of their own: do not read them, take on their work or set up their timers.']),
+    `Set up again the timers ${note} lists (CronCreate, /loop): the earlier session deleted its own.`,
+    `Keep ${note} current as you go: a later session takes over from it the same way.`,
   ].join('\n');
 }
 
@@ -70,13 +73,15 @@ function transcriptOf(id: string): string {
   return '';
 }
 
-export type HandoffOptions = { cwd: string; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string };
+export type HandoffOptions = { cwd: string; note?: string; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string };
 
 /** Starts the new session and closes the old one; returns what it did. */
 export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<string> {
   if (!SESSION_ID.test(oldId)) throw new Error(`Not a session id: ${oldId}`);
   const cwd = path.resolve(opts.cwd);
-  if (!existsSync(path.join(cwd, 'HANDOFF.md'))) throw new Error(`No HANDOFF.md in ${cwd}: nothing for a new session to read`);
+  const note = opts.note ?? 'HANDOFF.md';
+  if (!NOTE_NAME.test(note)) throw new Error(`Not a handoff note name: ${note}`);
+  if (!existsSync(path.join(cwd, note))) throw new Error(`No ${note} in ${cwd}: nothing for a new session to read`);
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
   if (existsSync(path.join(sessionsDir, `${oldId}.handedoff`))) return `#${oldId.slice(0, 4)} was handed off already`;
   const newId = opts.newId ?? randomUUID();
@@ -85,7 +90,7 @@ export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<s
   const name = `${base} · #${newId.slice(0, 4)}`;
   const moved = moveProjectMarks(oldId, newId, sessionsDir);
   writeFileSync(path.join(sessionsDir, `${newId}.title`), name);
-  const token = savePrompt(handoffPrompt(oldId), newPromptsDir(sessionsDir), { sessionId: newId, name });
+  const token = savePrompt(handoffPrompt(oldId, note), newPromptsDir(sessionsDir), { sessionId: newId, name });
   const open = opts.open ?? openUri;
   if (opts.open || (extensionAvailable() && !installExtension())) open(newSessionUri(token, cwd));
   else openJirallmWindow(['new', '--start', token], cwd, 'claude');

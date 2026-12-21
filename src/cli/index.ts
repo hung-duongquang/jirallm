@@ -749,10 +749,11 @@ program
   .command('handoff <session>')
   .description('Hand a pinned project session over to a fresh session: it starts in --cwd under the same name, reads HANDOFF.md there first, and takes over the pin, every-stop notice and follows; the old session is closed. The stop hook runs it once a project\'s conversation grows past ~150k tokens and its HANDOFF.md is updated')
   .requiredOption('--cwd <dir>', 'The project folder (holds HANDOFF.md)')
-  .action(async (session: string, opts: { cwd: string }) => {
+  .option('--note <file>', 'The project\'s handoff note when it is not HANDOFF.md (two projects in one folder: HANDOFF-bike.md)')
+  .action(async (session: string, opts: { cwd: string; note?: string }) => {
     try {
       const { runHandoff } = await import('./commands/handoff.js');
-      console.log(await runHandoff(session, { cwd: opts.cwd }));
+      console.log(await runHandoff(session, { cwd: opts.cwd, note: opts.note }));
     } catch (err) {
       exitOnError(err);
     }

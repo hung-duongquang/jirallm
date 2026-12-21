@@ -37,6 +37,14 @@ describe('jirallm handoff', () => {
     expect(await runHandoff('abcd1234-0000', { cwd: folder, sessionsDir: sessions, closeAfterMs: 1, open: () => {} })).toMatch(/already/);
   });
 
+  it("points a project that shares its folder at its own note, not the other project's", () => {
+    const p = handoffPrompt('b0891dca', 'HANDOFF-bike.md');
+    expect(p).toMatch(/Read HANDOFF-bike\.md in this folder first/);
+    expect(p).toMatch(/Other HANDOFF\*\.md files in this folder belong to other projects/);
+    expect(p).not.toMatch(/Read HANDOFF\.md/);
+    expect(handoffPrompt('b0891dca')).not.toMatch(/Other HANDOFF/);
+  });
+
   it('refuses without a HANDOFF.md', async () => {
     await expect(runHandoff('abcd1234', { cwd: mkdtempSync(path.join(tmpdir(), 'jl-ho-')), open: () => {} })).rejects.toThrow(/No HANDOFF\.md/);
   });

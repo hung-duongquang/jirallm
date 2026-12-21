@@ -304,16 +304,49 @@ function projectCwd() {
   return cwd && existsSync(path.join(cwd, '.jirallm-project')) ? cwd : '';
 }
 
-/** Second stop: HANDOFF.md written since the ask → the new session starts. True when it did. */
+const HANDOFF_NOTE = /^HANDOFF[\w.-]*\.md$/;
+
+/**
+ * The project's handoff note: HANDOFF.md, unless the session keeps its own (HANDOFF-bike.md). Two projects
+ * pinned in one folder each have one; the bike sale's new session was told to read HANDOFF.md, the other
+ * project's, and took over both (2026-12-21). Kept in <id>.note once known; else the note this session last
+ * wrote (Write/Edit/a shell command naming it), else the one it named most.
+ */
+function noteOf(id, entries) {
+  try {
+    const saved = readFileSync(path.join(sessionsDir, `${id}.note`), 'utf8').trim();
+    if (HANDOFF_NOTE.test(saved)) return saved;
+  } catch {
+    // Not known yet.
+  }
+  let written = '';
+  const named = new Map();
+  for (const e of entries ?? []) {
+    for (const c of e?.type === 'assistant' && Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (c?.type !== 'tool_use') continue;
+      const text = JSON.stringify(c.input ?? {});
+      for (const m of text.matchAll(/HANDOFF[\w.-]*\.md/g)) named.set(m[0], (named.get(m[0]) ?? 0) + 1);
+      const file = typeof c.input?.file_path === 'string' ? path.basename(c.input.file_path) : '';
+      if ((c.name === 'Write' || c.name === 'Edit') && HANDOFF_NOTE.test(file)) written = file;
+      else if (/sed -i|>\s*HANDOFF|writeFileSync/.test(text)) written = [...text.matchAll(/HANDOFF[\w.-]*\.md/g)].at(-1)?.[0] ?? written;
+    }
+  }
+  const most = [...named.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const note = written || most || 'HANDOFF.md';
+  return HANDOFF_NOTE.test(note) ? note : 'HANDOFF.md';
+}
+
+/** Second stop: the handoff note written since the ask → the new session starts. True when it did. */
 function handoffDue(id) {
   const ask = path.join(sessionsDir, `${id}.handoff`);
   const cwd = projectCwd();
   if (!id || !cwd || !existsSync(ask)) return false;
   try {
     const asked = Date.parse(readFileSync(ask, 'utf8'));
-    if (!(statSync(path.join(cwd, 'HANDOFF.md')).mtimeMs > asked)) return false;
+    const note = noteOf(id);
+    if (!(statSync(path.join(cwd, note)).mtimeMs > asked)) return false;
     rmSync(ask, { force: true });
-    jirallmDetached(['handoff', id, '--cwd', cwd]);
+    jirallmDetached(['handoff', id, '--cwd', cwd, '--note', note]);
     return true;
   } catch {
     return false;
@@ -334,12 +367,14 @@ function askHandoff(id, entries, pending) {
     // Not asked yet.
   }
   writeFileSync(ask, new Date().toISOString());
+  const note = noteOf(id, entries);
+  writeFileSync(path.join(sessionsDir, `${id}.note`), note);
   process.stdout.write(
     JSON.stringify({
       decision: 'block',
       reason:
         `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it, so the project moves to a fresh session now. ` +
-        `Bring HANDOFF.md in ${cwd} up to date so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
+        `Bring ${note} in ${cwd} up to date (this project's handoff note; another HANDOFF*.md there belongs to another project: leave it alone) so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
         'the current state, what is in flight or waiting on someone, and the next steps. Drop history the next session does not need; keep it under ~3,000 words. ' +
         'List in it every timer this session runs (CronCreate jobs, /loop, ScheduleWakeup): prompt and schedule, so the new session sets them up again. ' +
         'Write it with one Write or Edit, then delete those timers here (CronDelete each job; stop a /loop), so they do not run twice should this session stay open. ' +
