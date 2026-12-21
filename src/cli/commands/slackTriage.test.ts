@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { readTags } from './slackTags.js';
-import { applyVerdict, parseVerdict, triagePrompt } from './slackTriage.js';
+import { applyVerdict, parseVerdict, runSlackTriage, triagePrompt } from './slackTriage.js';
 
 const DIR = 'c1-1000000000000001';
 
@@ -82,5 +82,21 @@ describe('pickOwner', () => {
     writeFileSync(path.join(s.sessionsDir, 'a.follow'), `slack/${DIR}`);
     expect(pickOwner('ZOD-1', DIR, s.sessionsDir)).toEqual({ session: 'a', key: 'ZOD-1' });
     expect(pickOwner('ZOD-2', DIR, s.sessionsDir)).toBeUndefined();
+  });
+});
+
+describe('runSlackTriage --grace', () => {
+  it('waits first, and leaves a thread the user dismissed meanwhile alone (no headless Claude, no session)', async () => {
+    const out = path.join(mkdtempSync(path.join(tmpdir(), 'jl-grace-')), 'jira-export');
+    const dir = 'c1-1700000000000001';
+    mkdirSync(path.join(out, 'slack', dir), { recursive: true });
+    writeFileSync(path.join(out, 'slack', dir, 'thread.md'), '# thread\n');
+    writeFileSync(path.join(out, '.slack-tags.json'), JSON.stringify({ tags: [{ dir, url: 'u', from: 'HR', where: 'a group DM', text: 'like the post', ts: '1700000000.000001' }] }));
+    const sleep = vi.fn(async () => {
+      // The user hits Dismiss in the toast while the triage waits.
+      writeFileSync(path.join(out, '.slack-tags.json'), JSON.stringify({ tags: [{ dir, url: 'u', from: 'HR', where: 'a group DM', text: 'like the post', ts: '1700000000.000001', dismissed: 'x', muted: true }] }));
+    });
+    expect(await runSlackTriage(dir, { outputDir: out, grace: 120, sleep })).toBe('dismissed');
+    expect(sleep).toHaveBeenCalledWith(120_000);
   });
 });

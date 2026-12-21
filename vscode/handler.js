@@ -191,6 +191,22 @@ exports.handleUri = async (api, uri) => {
           run(cwd, `jirallm ticket:handle ${key}`);
           return;
         }
+        // /dismiss?tag=<folder>&cwd=<dir>: the tag toast's Dismiss, before the triage opens anything (2026-12-21).
+        // In the background, no terminal: `jirallm slack:dismiss <folder>`, then a short note.
+        if (uri.path === '/dismiss') {
+          const tag = q.get('tag') ?? '';
+          if (!SLACK_DIR.test(tag)) {
+            vscode.window.showErrorMessage(`jirallm: not a Slack thread folder: ${tag}`);
+            return;
+          }
+          const out = path.join(cwd && fs.existsSync(cwd) ? cwd : process.cwd(), 'jira-export');
+          require('child_process').exec(`jirallm slack:dismiss ${tag} --output-dir "${out}"`, { windowsHide: true, timeout: 60_000 }, (err) => {
+            log(`dismiss ${tag}: ${err ? `failed (${String(err.message).split('\n')[0]})` : 'done'}`);
+            if (err) vscode.window.showErrorMessage(`jirallm: could not dismiss the thread (${String(err.message).split('\n')[0]})`);
+            else vscode.window.setStatusBarMessage('jirallm: thread dismissed, no session will take it on', 5000);
+          });
+          return;
+        }
         if (uri.path === '/handle') {
           const tag = q.get('tag') ?? '';
           if (!SLACK_DIR.test(tag)) {

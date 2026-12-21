@@ -2060,7 +2060,8 @@ program
   .command('slack:triage <folder>')
   .description('Read a tagged Slack thread with a headless Claude (read-only) and handle it: chat stays in the inbox, a ticket goes to its running session, a request opens a session (what watch --auto-handle runs)')
   .option('--output-dir <path>', 'Export directory', './jira-export')
-  .action(async (folder: string, opts: { outputDir?: string }) => {
+  .option('--grace <seconds>', 'Wait this long first, and leave the thread alone if the user dismissed it meanwhile (the tag toast offers Dismiss)')
+  .action(async (folder: string, opts: { outputDir?: string; grace?: string }) => {
     try {
       const { runSlackTriage } = await import('./commands/slackTriage.js');
       await runSlackTriage(folder, opts);

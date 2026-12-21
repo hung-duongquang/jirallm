@@ -108,9 +108,23 @@ export function applyVerdict(
 }
 
 /** Runs the headless triage and acts on it. A failed or unclear answer opens a session (never dropped). */
-export async function runSlackTriage(dir: string, opts: { outputDir?: string } = {}): Promise<Outcome> {
+/** Whether the user dismissed the thread (the toast's Dismiss, jirallm ui, `slack:dismiss`). */
+function dismissed(outputDir: string, dir: string): boolean {
+  const t = readTags(outputDir).tags.find((x) => x.dir === dir);
+  return !!(t?.dismissed || t?.muted);
+}
+
+export async function runSlackTriage(dir: string, opts: { outputDir?: string; grace?: string | number; sleep?: (ms: number) => Promise<void> } = {}): Promise<Outcome | 'dismissed'> {
   if (!SLACK_DIR.test(dir)) throw new Error(`Not a Slack thread folder: ${dir}`);
   const outputDir = path.resolve(opts.outputDir ?? './jira-export');
+  // --grace: the tag's toast offers Dismiss; the triage waits that long first, so a dismissed tag never opens a
+  // session (2026-12-21: the user wanted to wave a tag off before any session took it on).
+  const grace = Number(opts.grace ?? 0);
+  if (grace > 0) await (opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(grace * 1000);
+  if (dismissed(outputDir, dir)) {
+    console.log(`${dir}: dismissed by the user, left alone`);
+    return 'dismissed';
+  }
   const folder = path.join(outputDir, 'slack', dir);
   const threadFile = path.join(folder, 'thread.md');
   if (!existsSync(threadFile)) throw new Error(`No exported thread at ${threadFile}.`);
@@ -127,6 +141,11 @@ export async function runSlackTriage(dir: string, opts: { outputDir?: string } =
     child.stdin?.end(prompt);
   });
   const verdict = parseVerdict(out) ?? { kind: 'request' as const, summary: 'could not read it automatically: have a look' };
+  // Dismissed while the headless Claude read it.
+  if (dismissed(outputDir, dir)) {
+    console.log(`${dir}: dismissed by the user, left alone`);
+    return 'dismissed';
+  }
   const outcome = applyVerdict(outputDir, dir, verdict);
   console.log(`${dir}: ${outcome} (${verdict.kind}${verdict.key ? ` ${verdict.key}` : ''}: ${verdict.summary})`);
   return outcome;

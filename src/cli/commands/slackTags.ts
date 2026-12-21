@@ -314,10 +314,20 @@ export function bumpTagsOnReplies(
  * the thread (no tickets, nothing else followed) is marked done, not reopened, and closed when it runs.
  * Dismiss once hid the tag and nothing more: the session opened on it got a second prompt (2026-12-17).
  */
+/** `jirallm asks --done <ids>` in the background: completing reminders takes Slack calls the caller does not wait for. */
+function completePhoneDetached(ids: string[]): void {
+  const child =
+    process.platform === 'win32'
+      ? spawn(['jirallm', 'asks', '--done', ...ids].join(' '), { detached: true, stdio: 'ignore', windowsHide: true, shell: true })
+      : spawn('jirallm', ['asks', '--done', ...ids], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+}
+
 export function dismissThread(
   outputDir: string,
   dir: string,
-  opts: { sessionsDir?: string; now?: number; close?: (id: string) => void } = {}
+  opts: { sessionsDir?: string; now?: number; close?: (id: string) => void; completePhone?: (ids: string[]) => void } = {}
 ): { unfollowed: string[]; closed: string[] } {
   if (!SLACK_DIR.test(dir)) throw new Error(`Not a Slack thread folder: ${dir}`);
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
@@ -344,6 +354,17 @@ export function dismissThread(
     if (keep.length || lines(path.join(sessionsDir, `${id}.keys`)).length || existsSync(path.join(sessionsDir, `${id}.project`))) continue;
     rmSync(path.join(sessionsDir, `${id}.open`), { force: true });
     writeFileSync(path.join(sessionsDir, `${id}.finished`), stamp);
+    // Its pending question goes too, with its phone reminder: the session asked seconds before the user dismissed
+    // the thread, and jirallm ui and Slack's To-do kept showing it as waiting (2026-12-21, #6241).
+    const asks = path.join(sessionsDir, `${id}.asks`);
+    try {
+      const phone = ((JSON.parse(readFileSync(asks, 'utf8')) as { phone?: unknown }).phone ?? []) as unknown[];
+      rmSync(asks, { force: true });
+      const ids = phone.filter((p): p is string => typeof p === 'string' && /^\w{1,40}$/.test(p));
+      if (ids.length) (opts.completePhone ?? completePhoneDetached)(ids);
+    } catch {
+      // No question pending.
+    }
     if (isRunning(id, sessionsDir)) {
       (opts.close ?? ((x: string) => extensionAvailable() && openUri(closeUri(x))))(id);
       closed.push(id);

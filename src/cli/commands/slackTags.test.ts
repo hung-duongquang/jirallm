@@ -245,15 +245,22 @@ describe('slack:dismiss', () => {
     wf(p.join(out, '.slack-tags.json'), JSON.stringify({ tags: [{ dir, url: 'u', from: 'Linh', where: 'a group DM', text: 'vpn?', ts: '1700000000.000009', openedAt: 'x' }] }));
     wf(p.join(sessions, 'only.follow'), `slack/${dir}`);
     wf(p.join(sessions, 'only.open'), 'x');
+    wf(p.join(sessions, 'only.asks'), JSON.stringify({ at: 'x', text: 'Should I draft a reply?', phone: ['Sa0PHONE1'] }));
+    wf(p.join(sessions, 'work.asks'), JSON.stringify({ at: 'x', text: 'Merge it?', phone: ['Sa0PHONE2'] }));
     wf(p.join(sessions, 'work.follow'), `pr/o/r/1\nslack/${dir}\nbelow/${dir}`);
     wf(p.join(sessions, 'other.follow'), 'slack/c1-1700000000000002');
     const closed: string[] = [];
-    const r = dismissThread(out, dir, { sessionsDir: sessions, close: (id) => closed.push(id) });
+    const completed: string[] = [];
+    const r = dismissThread(out, dir, { sessionsDir: sessions, close: (id) => closed.push(id), completePhone: (ids) => completed.push(...ids) });
     expect(r.unfollowed.sort()).toEqual(['only', 'work']);
     expect(rf(p.join(sessions, 'work.follow'), 'utf8')).toBe('pr/o/r/1');
     expect(rf(p.join(sessions, 'other.follow'), 'utf8')).toBe('slack/c1-1700000000000002');
     expect(ex(p.join(sessions, 'only.open'))).toBe(false);
     expect(ex(p.join(sessions, 'only.finished'))).toBe(true);
+    // The question of the session that was there only for the thread goes, with its phone reminder; not the other's.
+    expect(ex(p.join(sessions, 'only.asks'))).toBe(false);
+    expect(ex(p.join(sessions, 'work.asks'))).toBe(true);
+    expect(completed).toEqual(['Sa0PHONE1']);
     expect(closed).toEqual([]); // not running in this test
     const tag = rt(out).tags[0]!;
     expect(tag.dismissed && tag.muted).toBe(true);

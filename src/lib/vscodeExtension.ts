@@ -170,6 +170,12 @@ export function handleUri(dir: string, cwd: string): string {
   return `vscode://${EXTENSION_ID}/handle?${q.toString()}`;
 }
 
+/** Link that dismisses a tagged Slack thread (`jirallm slack:dismiss <dir>`) in the background, before any session takes it on. */
+export function dismissUri(dir: string, cwd: string): string {
+  const q = new URLSearchParams({ tag: dir, cwd });
+  return `vscode://${EXTENSION_ID}/dismiss?${q.toString()}`;
+}
+
 /** Link that opens a terminal running `jirallm ticket:handle <key>` (a new session on a ticket just assigned to the user). */
 export function ticketHandleUri(key: string, cwd: string): string {
   const q = new URLSearchParams({ ticket: key, cwd });
