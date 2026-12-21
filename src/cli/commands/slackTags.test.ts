@@ -284,3 +284,23 @@ describe('slack:dismiss', () => {
     expect(pt(rt(out).tags, now)).toHaveLength(0);
   });
 });
+
+describe('answeredInThreads', () => {
+  it("clears the question of a session following the thread the user replied in, and only that one", async () => {
+    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { answeredInThreads } = await import('./slackTags.js');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'jl-ans-'));
+    writeFileSync(path.join(dir, 'a.follow'), 'slack/c0abc-1797\nrun/o/r/1');
+    writeFileSync(path.join(dir, 'a.asks'), JSON.stringify({ at: 'x', text: 'Want me to draft it?', phone: ['Sa0CV9'] }));
+    writeFileSync(path.join(dir, 'b.follow'), 'slack/c0other-1');
+    writeFileSync(path.join(dir, 'b.asks'), JSON.stringify({ at: 'x', text: 'Other?' }));
+    const done: string[][] = [];
+    const lines = ['slack/c0abc-1797: 1 new reply (all by me) in "t" — new: Hung: "posted"', 'slack/c0other-1: 1 new reply in "u" — new: Trang: "hi"'];
+    expect(answeredInThreads(lines, { sessionsDir: dir, completePhone: (ids) => done.push(ids) })).toEqual(['a']);
+    expect(existsSync(path.join(dir, 'a.asks'))).toBe(false);
+    expect(existsSync(path.join(dir, 'b.asks'))).toBe(true);
+    expect(done).toEqual([['Sa0CV9']]);
+  });
+});

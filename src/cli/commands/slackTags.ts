@@ -324,6 +324,42 @@ function completePhoneDetached(ids: string[]): void {
   child.unref();
 }
 
+/** Removes a session's pending question and completes its phone reminders; false when none was pending. */
+export function clearAsks(id: string, sessionsDir: string, completePhone: (ids: string[]) => void = completePhoneDetached): boolean {
+  const asks = path.join(sessionsDir, `${id}.asks`);
+  try {
+    const phone = ((JSON.parse(readFileSync(asks, 'utf8')) as { phone?: unknown }).phone ?? []) as unknown[];
+    rmSync(asks, { force: true });
+    const ids = phone.filter((p): p is string => typeof p === 'string' && /^\w{1,40}$/.test(p));
+    if (ids.length) completePhone(ids);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The user replied in a Slack thread themselves (a "(all by me)" line): a session that follows the thread
+ * and waits on the user's answer got it there, so its question leaves jirallm ui and the phone To-do. The
+ * user posted the text a session offered to draft, and the notice stayed (2026-12-21, #0c9b).
+ */
+export function answeredInThreads(lines: string[], opts: { sessionsDir?: string; completePhone?: (ids: string[]) => void } = {}): string[] {
+  const dirs = new Set(lines.flatMap((l) => {
+    const m = /^slack\/([\w-]+): \d+ new repl(?:y|ies) \(all by me\)/.exec(l);
+    return m ? [`slack/${m[1]!.toLowerCase()}`] : [];
+  }));
+  if (!dirs.size) return [];
+  const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+  const cleared: string[] = [];
+  for (const f of existsSync(sessionsDir) ? readdirSync(sessionsDir) : []) {
+    if (!f.endsWith('.follow')) continue;
+    const id = f.slice(0, -'.follow'.length);
+    const follows = readFileSync(path.join(sessionsDir, f), 'utf8').split(/\r?\n/).map((l) => l.trim().toLowerCase());
+    if (follows.some((l) => dirs.has(l)) && clearAsks(id, sessionsDir, opts.completePhone)) cleared.push(id);
+  }
+  return cleared;
+}
+
 export function dismissThread(
   outputDir: string,
   dir: string,
@@ -356,15 +392,7 @@ export function dismissThread(
     writeFileSync(path.join(sessionsDir, `${id}.finished`), stamp);
     // Its pending question goes too, with its phone reminder: the session asked seconds before the user dismissed
     // the thread, and jirallm ui and Slack's To-do kept showing it as waiting (2026-12-21, #6241).
-    const asks = path.join(sessionsDir, `${id}.asks`);
-    try {
-      const phone = ((JSON.parse(readFileSync(asks, 'utf8')) as { phone?: unknown }).phone ?? []) as unknown[];
-      rmSync(asks, { force: true });
-      const ids = phone.filter((p): p is string => typeof p === 'string' && /^\w{1,40}$/.test(p));
-      if (ids.length) (opts.completePhone ?? completePhoneDetached)(ids);
-    } catch {
-      // No question pending.
-    }
+    clearAsks(id, sessionsDir, opts.completePhone);
     if (isRunning(id, sessionsDir)) {
       (opts.close ?? ((x: string) => extensionAvailable() && openUri(closeUri(x))))(id);
       closed.push(id);

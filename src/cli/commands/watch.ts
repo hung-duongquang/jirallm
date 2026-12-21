@@ -16,7 +16,7 @@ import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
-import { bumpTagsOnReplies, pendingTriage, reactionDismissals, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
+import { answeredInThreads, bumpTagsOnReplies, pendingTriage, reactionDismissals, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { dismissUri, extensionAvailable, focusUri, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 import { tagHandlers, type TagHandler } from './who.js';
@@ -273,6 +273,16 @@ export function runningSessionFollows(outputDir: string, sessionsDir = path.join
     }
   }
   return { keys: [...runningSessionKeys(outputDir, sessionsDir).keys()], prs: [...prs], repoPrs: [...repoPrs] };
+}
+
+/** Whether a session follows an item (`slack/<dir>`, `pr/12`, … in its .follow). */
+export function followsItem(session: string, item: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): boolean {
+  try {
+    const want = item.toLowerCase();
+    return readFileSync(path.join(sessionsDir, `${session}.follow`), 'utf8').split(/\r?\n/).some((l) => l.trim().toLowerCase() === want);
+  } catch {
+    return false;
+  }
 }
 
 /** Export folders (`<channel>-<ts>`) of the Slack threads running sessions follow (`slack/<dir>` in .follow). */
@@ -1224,8 +1234,10 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
       // The session read this change itself (`jirallm slack <url>` in it): not handed to it again.
       if (read.has(`${e.stamp}\t${l}`)) continue;
       const item = l.slice(2).split(':')[0]!;
-      // The user's own Slack replies and reactions wake no session: they come with its next prompt.
-      if (focus.pushOnly && l.startsWith('- slack/') && l.split(SAID)[0]!.includes(`${MINE_MARK} in "`)) continue;
+      // The user's own Slack replies and reactions wake no session: they come with its next prompt. Except in a
+      // thread the session follows: there the user often answers what the session asked (posted the text it
+      // offered to draft), and the session did not hear of it (2026-12-21, #0c9b).
+      if (focus.pushOnly && l.startsWith('- slack/') && l.split(SAID)[0]!.includes(`${MINE_MARK} in "`) && !followsItem(session, item)) continue;
       if (concerns(l, focus.keys)) {
         // Already pushed by the monitor and read in the session: the prompt does not repeat it. The pushed
         // marker alone is not proof: it once moved past a PR push the session never got (VS Code closing
@@ -1362,6 +1374,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       changes.push(...replies);
       // A reply (no new tag) in a thread the user was tagged in brings it back to the inbox.
       if (opts.tags && !opts.dryRun) surfaceTags(outputDir, bumpTagsOnReplies(outputDir, replies.map((c) => c.line)), opts.autoHandle);
+      if (!opts.dryRun) answeredInThreads(replies.map((c) => c.line));
       // After the replies round: a thread it exports has no "new replies" to report twice.
       try {
         changes.push(...(await slackMentionChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun })));
@@ -1392,7 +1405,11 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       // Between full rounds, threads a running session follows are checked every run: a reply someone
       // is waiting on in a session should not wait for the next round (up to --slack-every minutes).
       const followed = followedSlackThreads();
-      if (followed.size) changes.push(...(await slackChanges(outputDir, opts.dryRun, undefined, Date.now(), followed)));
+      if (followed.size) {
+        const found = await slackChanges(outputDir, opts.dryRun, undefined, Date.now(), followed);
+        changes.push(...found);
+        if (!opts.dryRun) answeredInThreads(found.map((c) => c.line));
+      }
     }
     if (watchSlack) {
       // "<link> and below": the channel after a followed message, every run while its conversation goes on.
