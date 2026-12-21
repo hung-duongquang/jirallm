@@ -447,12 +447,13 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   let remoteName: string | undefined;
   if (existsSync(rcFile)) {
     const s = openSessions(sessionsDir).find((o) => o.id === id);
-    if (s && KEEP.has(verdictOf(s, opts, sessionsDir).verdict)) remoteName = s.title;
+    if (s && (KEEP.has(verdictOf(s, opts, sessionsDir).verdict) || pinned(id))) remoteName = s.title;
   }
   // Reopened by `watch --auto-reopen`: its first prompt has it handle the news, or start a project's workday
   // (fixed texts without double quotes, safe on a shell line).
-  const { takeWakePrompt } = await import('./autoReopen.js');
-  const prompt = takeWakePrompt(id, sessionsDir);
+  // A pinned project also sets its timers up again: they did not survive the close.
+  const { resumePrompt, takeWakePrompt } = await import('./autoReopen.js');
+  const prompt = resumePrompt(takeWakePrompt(id, sessionsDir), pinned(id));
   const wake = prompt ? ` "${prompt}"` : '';
   const child = spawn(claudeResumeCommand(id, remoteName) + wake, { cwd, stdio: 'inherit', shell: true });
   await new Promise<void>((resolve) => {

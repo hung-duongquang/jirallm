@@ -2,7 +2,7 @@ import { mkdtempSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACTIONABLE, DAY_PROMPT, markWake, MAX_RUNNING, projectsToStart, sessionsToReopen, takeWake, takeWakePrompt, WAKE_PROMPT } from './autoReopen.js';
+import { ACTIONABLE, DAY_PROMPT, resumePrompt, TIMERS_PROMPT, markWake, MAX_RUNNING, projectsToStart, sessionsToReopen, takeWake, takeWakePrompt, WAKE_PROMPT } from './autoReopen.js';
 import type { ClosedNews } from './closedSessions.js';
 
 const news = (id: string, lines: string[], cwd = 'C:/ws'): ClosedNews => ({ id, title: `T ${id}`, lines, cwd });
@@ -95,5 +95,16 @@ describe('the workday of a pinned project', () => {
     markWake('n', dir);
     expect(takeWakePrompt('n', dir)).toBe(WAKE_PROMPT);
     expect(DAY_PROMPT).not.toContain('"');
+  });
+});
+
+describe('resuming a pinned project', () => {
+  it('has it set its timers up again, before the wake or workday prompt; other sessions are unchanged', () => {
+    expect(resumePrompt('', true)).toBe(TIMERS_PROMPT);
+    expect(resumePrompt(DAY_PROMPT, true)).toBe(`${TIMERS_PROMPT} ${DAY_PROMPT}`);
+    expect(resumePrompt(DAY_PROMPT, false)).toBe(DAY_PROMPT);
+    expect(resumePrompt('', false)).toBe('');
+    // It goes on a shell line in double quotes.
+    expect(TIMERS_PROMPT).not.toMatch(/"/);
   });
 });

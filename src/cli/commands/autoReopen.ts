@@ -44,6 +44,20 @@ export const DAY_PROMPT =
   'jirallm started this pinned project for the workday. Check what came in since you last worked on it, plan today\'s work from the project\'s own plan, ' +
   'and carry on with it. Ask me only what really needs me.';
 
+/**
+ * Added to the first prompt whenever a pinned project is resumed: timers made with CronCreate or /loop live in
+ * the session and are gone once it was closed (2026-12-21: the side-income session came back after VS Code
+ * closed with none of its timers, and had to be told to set them up again).
+ */
+export const TIMERS_PROMPT =
+  'This session was closed and resumed, so timers set up with CronCreate or /loop are gone. Check CronList, then set up again, once each, ' +
+  'the timers HANDOFF.md or this conversation lists for this project, with their prompts and schedules as they were.';
+
+/** The first prompt for resuming a session: the wake prompt, and for a pinned project TIMERS_PROMPT. */
+export function resumePrompt(wake: string, pinned: boolean): string {
+  return [pinned ? TIMERS_PROMPT : '', wake].filter(Boolean).join(' ');
+}
+
 /** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT (DAY_PROMPT for a project's workday start). */
 export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now(), kind: 'news' | 'day' = 'news'): void {
   writeFileSync(wakeFile(sessionsDir, id), `${kind === 'day' ? 'day ' : ''}${new Date(now).toISOString()}`);
