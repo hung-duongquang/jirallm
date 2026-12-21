@@ -828,7 +828,7 @@ export function unseenCount(outputDir: string, session?: string): number {
   if (!existsSync(file)) return 0;
   const seen = seenStamp(outputDir, session);
   const items = new Set<string>();
-  for (const e of changeEntries(readFileSync(file, 'utf-8'))) {
+  for (const e of changeEntriesOf(file)) {
     if (e.stamp > seen) for (const l of e.lines) items.add(l.slice(2).split(':')[0]);
   }
   return items.size;
@@ -872,6 +872,19 @@ function lastStamp(file: string): string | undefined {
 }
 
 /** Splits CHANGES.md into its `## <stamp>` entries, oldest first. */
+/**
+ * CHANGES.md parsed, cached by size and modification time: `jirallm ui` lists ~85 sessions every few seconds
+ * and each read the whole file (680 KB on 2026-12-21), which kept the server too busy to answer.
+ */
+let changesCache: { file: string; size: number; mtime: number; entries: ReturnType<typeof changeEntries> } | undefined;
+export function changeEntriesOf(file: string): ReturnType<typeof changeEntries> {
+  const st = statSync(file);
+  if (changesCache && changesCache.file === file && changesCache.size === st.size && changesCache.mtime === st.mtimeMs) return changesCache.entries;
+  const entries = changeEntries(readFileSync(file, 'utf-8'));
+  changesCache = { file, size: st.size, mtime: st.mtimeMs, entries };
+  return entries;
+}
+
 export function changeEntries(md: string): { stamp: string; lines: string[] }[] {
   return md.split(/^## /m).slice(1).map((part) => {
     const [head, ...rest] = part.split(/\r?\n/);
@@ -1057,7 +1070,7 @@ export function pendingCounts(outputDir: string, session: string | undefined, ke
   const read = readBySession(outputDir, session);
   const waiting = new Set<string>();
   const others = new Set<string>();
-  for (const e of changeEntries(readFileSync(file, 'utf-8'))) {
+  for (const e of changeEntriesOf(file)) {
     if (e.stamp <= seen) continue;
     for (const l of e.lines) {
       if (read.has(`${e.stamp}\t${l}`)) continue;
@@ -1078,7 +1091,7 @@ export function waitingLines(outputDir: string, session: string, keys: string[],
   const pushed = readStamp(pushedMarkerPath(outputDir, session));
   const read = readBySession(outputDir, session);
   const out: string[] = [];
-  for (const e of changeEntries(readFileSync(file, 'utf-8'))) {
+  for (const e of changeEntriesOf(file)) {
     if (e.stamp <= seen || e.stamp <= pushed || e.stamp < since) continue;
     for (const l of e.lines) if (!read.has(`${e.stamp}\t${l}`) && concerns(l, keys)) out.push(l.slice(2));
   }
@@ -1101,7 +1114,7 @@ export function changesReport(outputDir: string, unseen: boolean, max: number, s
     mkdirSync(path.join(outputDir, SESSION_SEEN_DIR), { recursive: true });
     writeFileSync(seenMarkerPath(outputDir, session), seen);
   }
-  const entries = changeEntries(readFileSync(file, 'utf-8')).filter((e) => e.stamp > seen);
+  const entries = changeEntriesOf(file).filter((e) => e.stamp > seen);
   if (entries.length === 0) return null;
   if (unseen) markSeen(outputDir, entries[entries.length - 1].stamp, session);
 
@@ -1198,7 +1211,7 @@ function focusedReport(outputDir: string, session: string, focus: ChangeFocus): 
   // A pinned project (`jirallm pin`) is no ticket work: the workspace's other tickets are not its business.
   const project = existsSync(path.join(os.tmpdir(), 'jirallm-sessions', `${session}.project`));
   const from = focus.pushOnly && pushed > seen ? pushed : seen;
-  const entries = changeEntries(readFileSync(file, 'utf-8')).filter((e) => e.stamp > from);
+  const entries = changeEntriesOf(file).filter((e) => e.stamp > from);
   if (entries.length === 0) return null;
   const last = entries[entries.length - 1]!.stamp;
 

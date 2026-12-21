@@ -36,6 +36,19 @@ const HOSTED_PAGE = 'https://hung-duongquang.github.io/jirallm/';
 // Set by startUiServer().
 const args = { repo: '', org: undefined };
 let port = 4321;
+
+// The session list for the GET endpoints, shared for a few seconds: every open page polls it (every 3 s on the
+// sessions view) and a listing reads all transcripts, so overlapping polls kept the server busy for good
+// (2026-12-21: 26 s for the page itself). Any POST clears it, so an action shows at once.
+const SESSIONS_TTL_MS = 4000;
+const sessionsCache = new Map();
+function cachedSessions(outputDir) {
+  const hit = sessionsCache.get(outputDir);
+  if (hit && Date.now() - hit.at < SESSIONS_TTL_MS) return hit.list;
+  const list = lib.claudeSessions(outputDir);
+  sessionsCache.set(outputDir, { at: Date.now(), list });
+  return list;
+}
 let defaultOutputDir = resolve('./jira-export');
 let allowedOrigins = new Set();
 
@@ -431,6 +444,7 @@ async function handle(req, res) {
 
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
     const route = `${req.method} ${url.pathname}`;
+    if (req.method === 'POST') sessionsCache.clear();
 
     switch (route) {
       case 'GET /':
@@ -474,7 +488,7 @@ async function handle(req, res) {
       }
       case 'GET /api/sessions': {
         // Claude Code sessions and the jirallm changes handed to each (read receipts from the plugin's Stop hook).
-        sendJson(res, 200, lib.claudeSessions(resolveOutputDir(url.searchParams.get('dir'))));
+        sendJson(res, 200, cachedSessions(resolveOutputDir(url.searchParams.get('dir'))));
         return;
       }
       case 'GET /api/slack-tags': {
@@ -544,7 +558,7 @@ async function handle(req, res) {
         // "Get back to work": the few closed sessions worth opening now, ranked (smartResume.ts).
         const outputDir = resolveOutputDir(url.searchParams.get('dir'));
         lib.kickStaleWatch(outputDir); // A watch stuck since a sleep: started again, the count follows.
-        sendJson(res, 200, lib.workQueue(outputDir, lib.claudeSessions(outputDir)));
+        sendJson(res, 200, lib.workQueue(outputDir, cachedSessions(outputDir)));
         return;
       }
       case 'POST /api/sessions/work': {

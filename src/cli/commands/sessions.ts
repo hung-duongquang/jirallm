@@ -108,6 +108,23 @@ export function firstPrompt(transcript: string, maxBytes = 256 * 1024): string {
  * (/rename, or the one the jirallm hook gave a Slack session), else its AI title; '' when it has none
  * yet. Claude Code appends these entries again as the transcript grows, so the end of the file has them.
  */
+/** A transcript-derived value, kept while the file's size and modification time stay the same (`jirallm ui` polls). */
+const fileMemo = new Map<string, { size: number; mtime: number; value: string }>();
+function byFile(file: string, what: string, fn: (file: string) => string): string {
+  let st;
+  try {
+    st = statSync(file);
+  } catch {
+    return fn(file);
+  }
+  const key = `${what}\t${file}`;
+  const hit = fileMemo.get(key);
+  if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.value;
+  const value = fn(file);
+  fileMemo.set(key, { size: st.size, mtime: st.mtimeMs, value });
+  return value;
+}
+
 export function shownTitle(transcript: string, maxBytes = 512 * 1024): string {
   let text: string;
   try {
@@ -334,7 +351,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     out.push({
       id,
       // The name the user sees on the terminal tab first, so a session is named alike everywhere.
-      title: (transcript ? shownTitle(transcript) : '') || read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
+      title: (transcript ? byFile(transcript, 'title', shownTitle) : '') || read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
       keys,
       monitor,
       live,
