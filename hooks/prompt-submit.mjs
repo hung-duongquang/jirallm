@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import os from 'node:os';
 import path from 'node:path';
 import { changesMessage, isGreeting, jirallm, jirallmDetached, outputDir, refreshResumeTasks, unseenChanges } from './changes.mjs';
-import { ownedElsewhere, shownTitle, takeOver } from './ownership.mjs';
+import { droppedOf, ownedElsewhere, shownTitle, takeOver } from './ownership.mjs';
 
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SLACK_URL = /https:\/\/[\w-]+\.slack\.com\/(?:archives|files)\/[^\s<>)"'\]]+/;
@@ -223,7 +223,8 @@ function followLinks(prompt, sessionId) {
     } else {
       // Already exported (watch found it): the same from the local copy, without fetching it again.
       const refs = threadRefs(path.join(outputDir, item, 'thread.md'));
-      for (const pr of refs.prs) if (!followed.includes(pr) && !added.includes(pr) && !indirect.includes(pr)) indirect.push(pr);
+      const dropped = droppedOf(sessionsDir, sessionId);
+      for (const pr of refs.prs) if (!followed.includes(pr) && !added.includes(pr) && !indirect.includes(pr) && !dropped.has(pr.toLowerCase())) indirect.push(pr);
       threadKeys.push(...refs.keys);
     }
   }

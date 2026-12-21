@@ -130,7 +130,10 @@ export function unfollow(session: string, targets: string[], sessionsDir = defau
     });
   const removed = lines.filter(matches);
   const left = lines.filter((l) => !matches(l));
-  if (removed.length) writeFileSync(file, left.join('\n'));
+  if (removed.length) {
+    writeFileSync(file, left.join('\n'));
+    markDropped(sessionsDir, session, removed);
+  }
   return { removed: [...removedKeys, ...removed], left };
 }
 
@@ -197,6 +200,30 @@ export async function runFollow(targets: string[], opts: { session?: string; out
 }
 
 /** `jirallm unfollow [targets...] [--session <id>] [--list]`. */
+/**
+ * Items a session gave up (unfollowed, or handed to another session: hooks/ownership.mjs writes the same
+ * file): a followed Slack thread that links to one does not make the session follow it again (2026-12-21).
+ */
+export function markDropped(sessionsDir: string, id: string, items: string[]): void {
+  try {
+    const file = path.join(sessionsDir, `${id}.dropped`);
+    const had = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+    const next = [...new Set([...had, ...items.map((i) => i.toLowerCase())])];
+    if (next.length !== had.length) writeFileSync(file, next.join('\n'));
+  } catch {
+    // Only a bonus.
+  }
+}
+
+/** The items a session gave up (lowercased). */
+export function droppedOf(sessionsDir: string, id: string): Set<string> {
+  try {
+    return new Set(readFileSync(path.join(sessionsDir, `${id}.dropped`), 'utf8').split(/\r?\n/).map((l) => l.trim().toLowerCase()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
 export function runUnfollow(targets: string[], opts: { session?: string; list?: boolean }, sessionsDir = defaultSessionsDir()): void {
   const session = opts.session ?? process.env.CLAUDE_CODE_SESSION_ID;
   if (!session) {

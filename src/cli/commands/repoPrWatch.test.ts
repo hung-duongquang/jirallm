@@ -112,4 +112,16 @@ describe('followThreadLinks', () => {
     expect(readFileSync(path.join(sessions, 'live.follow'), 'utf8')).toBe(`slack/C1-17\nrun/o/r/4\n${ITEM}`);
     expect(readFileSync(path.join(sessions, 'gone.follow'), 'utf8')).toBe('slack/c1-17');
   });
+
+  it('does not follow again a PR the session gave up (handed to another session, or unfollowed)', () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'jl-thread-'));
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jl-thread-s-'));
+    mkdirSync(path.join(out, 'slack', 'c1-18'), { recursive: true });
+    writeFileSync(path.join(out, 'slack', 'c1-18', 'thread.md'), ['---', '---', '', 'https://github.com/o/r/pull/3747 review pr này giúp em với ạ'].join('\n'));
+    writeFileSync(path.join(sessions, 'live.follow'), 'slack/c1-18');
+    writeFileSync(path.join(sessions, 'live.monitor'), String(process.pid));
+    writeFileSync(path.join(sessions, 'live.dropped'), 'pr/o/r/3747');
+    followThreadLinks(out, sessions);
+    expect(readFileSync(path.join(sessions, 'live.follow'), 'utf8')).toBe('slack/c1-18');
+  });
 });

@@ -104,6 +104,31 @@ const label = (item) =>
       : item.replace(/^pr\/(\d+)$/i, 'PR #$1').replace(/^pr\/[\w.-]+\/([\w.-]+)\/(\d+)$/i, '$1#$2').replace(/^run\/[\w.-]+\/[\w.-]+\/(\d+)$/i, 'run $1');
 
 /**
+ * Items a session gave up (handed to another session, or unfollowed): a followed Slack thread that links
+ * to one does not make the session follow it again. #3747 went to its review-prep session and kept
+ * reaching the jirallm session through Linh's thread, which that session followed (2026-12-21).
+ */
+export function markDropped(sessionsDir, id, items) {
+  try {
+    const file = path.join(sessionsDir, `${id}.dropped`);
+    const had = existsSync(file) ? read(file) : [];
+    const next = [...new Set([...had, ...items.map(norm)])];
+    if (next.length !== had.length) writeFileSync(file, next.join('\n'));
+  } catch {
+    // Only a bonus.
+  }
+}
+
+/** The items a session gave up (lowercased). */
+export function droppedOf(sessionsDir, id) {
+  try {
+    return new Set(read(path.join(sessionsDir, `${id}.dropped`)).map(norm));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
  * Moves `items` (follow items) and `keys` (tickets) the user named in `self`'s prompt away from the other
  * running sessions. Each session that lost something gets one change line. Returns the ids it took from.
  */
@@ -127,6 +152,8 @@ export function takeOver(sessionsDir, outputDir, self, { items = [], keys = [] }
       writeFileSync(file, keep.join('\n'));
     }
     if (!taken.length) continue;
+    // Not picked up again through a Slack thread that links to it (repoPrWatch.followThreadLinks).
+    markDropped(sessionsDir, id, taken);
     from.push(id);
     const what = [...new Set(taken.map(label))].join(', ');
     lines.push(

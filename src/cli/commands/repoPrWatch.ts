@@ -9,6 +9,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../../lib/safePath.js';
 import { defaultGh, describePrChange, fetchPrState, snapshotOf, type Gh, type PrSnapshot } from './prStatus.js';
 import { isRunning } from './resume.js';
+import { droppedOf } from './follows.js';
 import { runItems } from './runWatch.js';
 
 const REPO_PRS_FILE = '.repo-prs.json';
@@ -60,13 +61,14 @@ export function followThreadLinks(outputDir: string, sessionsDir = path.join(os.
       const file = path.join(sessionsDir, f);
       const had = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
       const fresh = new Set<string>();
+      const dropped = droppedOf(sessionsDir, f.slice(0, -'.follow'.length));
       for (const item of had) {
         const dir = /^slack\/([\w-]+)$/i.exec(item)?.[1];
         const thread = dir && path.join(outputDir, 'slack', dir.toLowerCase(), 'thread.md');
         if (!thread || !existsSync(thread)) continue;
         // The thread's own messages: channel messages outside it can be unrelated.
         const text = readFileSync(thread, 'utf8').split(/^# In the channel, outside the thread/m)[0]!.replace(/^---[\s\S]*?\n---\n/, '');
-        for (const i of [...prItems(text), ...runItems(text)]) if (!had.includes(i)) fresh.add(i);
+        for (const i of [...prItems(text), ...runItems(text)]) if (!had.includes(i) && !dropped.has(i.toLowerCase())) fresh.add(i);
       }
       if (fresh.size) writeFileSync(file, [...had, ...fresh].join('\n'));
     } catch {

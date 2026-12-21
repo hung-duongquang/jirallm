@@ -24,6 +24,7 @@ import {
   threadTitle,
 } from '../../lib/slack.js';
 import { printJson } from '../jsonOutput.js';
+import { droppedOf } from './follows.js';
 import { prItems } from './repoPrWatch.js';
 import { runItems } from './runWatch.js';
 import { readTask } from './state.js';
@@ -140,7 +141,8 @@ export function followThreadRefs(
 ): void {
   if (!session || !SESSION_ID.test(session)) return;
   const text = texts.join('\n');
-  const prs = [...prItems(text), ...runItems(text)];
+  const dropped = droppedOf(sessionsDir, session);
+  const prs = [...prItems(text), ...runItems(text)].filter((i) => !dropped.has(i.toLowerCase()));
   let projects = new Set<string>();
   try {
     if (outputDir) projects = new Set(readdirSync(outputDir).map((f) => /^([a-z][a-z0-9]*)-\d+$/.exec(f)?.[1]).filter((p): p is string => !!p));
