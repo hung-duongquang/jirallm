@@ -12,6 +12,7 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { modelAdvice, readUsageScreen } from './modelAdvice.js';
 import { workloadFactor } from './workload.js';
 
 const DAY_MS = 24 * 3600_000;
@@ -535,7 +536,11 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     const g = gate(folder);
     // The level for the project's timers: ramp (spare room this week), normal, or hold.
     console.log(g.line);
-    if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) console.log(headroom(folder).line);
+    if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) {
+      console.log(headroom(folder).line);
+      // Which model the ramp work should use: one whose own weekly allowance is spare (the /usage screen).
+      console.log(modelAdvice(readUsageScreen(), readLimitSamples().at(-1)?.weekResets).line);
+    }
     return g.over ? 2 : 0;
   }
   const r = usageReport(folder, { days: opts.days ? Number(opts.days) : undefined });
@@ -556,6 +561,9 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     const a = autoCaps(folder!);
     console.log(a ? autoLine(a) : 'auto: not yet, the recorded limits must cover a day and 2% of the week');
   }
-  if (cap?.pace) console.log(headroom(folder!).line);
+  if (cap?.pace) {
+    console.log(headroom(folder!).line);
+    console.log(modelAdvice(readUsageScreen(), sample?.weekResets).line);
+  }
   return 0;
 }

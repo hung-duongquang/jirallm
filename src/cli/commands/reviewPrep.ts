@@ -12,17 +12,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { newPromptsDir, newSessionUri, savePrompt } from './newSession.js';
+import { modelAdvice, readUsageScreen } from './modelAdvice.js';
 import { isRunning, openJirallmWindow } from './resume.js';
 import { asksOf, endsMidTurn } from './sessions.js';
+import { readLimitSamples } from './usage.js';
 
 export const PREP_MAX_RUNNING = 3;
 /** Drafts waiting for the user's answer: no new preparation past this many, so the checks don't pile up. */
 export const PREP_MAX_WAITING = 6;
 /**
- * The model prep sessions start on. Fable has its own weekly allowance, which stood unused while the shared
- * week was far behind pace (2026-12-21); JIRALLM_PREP_MODEL overrides it ('' = Claude Code's default).
+ * The model prep sessions start on: one whose own weekly allowance is spare on the /usage screen (Fable stood
+ * unused while the shared week was far behind pace, 2026-12-21), else Claude Code's default.
+ * JIRALLM_PREP_MODEL overrides it ('' = the default).
  */
-export const prepModel = () => process.env.JIRALLM_PREP_MODEL ?? 'fable';
+export const prepModel = () => process.env.JIRALLM_PREP_MODEL ?? modelAdvice(readUsageScreen(), readLimitSamples().at(-1)?.weekResets).model;
 const STATE = '.review-prep.json';
 
 export type ReviewRequest = { url: string; number: number; repo: string; title: string; createdAt: string; isDraft?: boolean };
