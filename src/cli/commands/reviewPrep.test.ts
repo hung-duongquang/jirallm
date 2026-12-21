@@ -28,5 +28,7 @@ describe('reviewPrepRound', () => {
     const p = reviewPrepPrompt('https://github.com/o/r/pull/9');
     expect(p).not.toMatch(/ZOD-/);
     expect(p).toMatch(/post nothing/);
+    // Ends on a question the stop hook raises as a notice.
+    expect(p).toMatch(/Shall I post this review on GitHub\?'?$/);
   });
 });

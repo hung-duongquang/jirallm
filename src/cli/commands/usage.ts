@@ -40,8 +40,29 @@ export function unitsOf(u: Usage, model = ''): number {
   return factor(model) * ((u.input_tokens ?? 0) + 1.25 * (u.cache_creation_input_tokens ?? 0) + 0.1 * (u.cache_read_input_tokens ?? 0) + 5 * (u.output_tokens ?? 0));
 }
 
-/** Units per local day in the logs below `dirs` (recursively), from `sinceMs` up to `untilMs`. */
-export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity): Record<string, number> {
+/**
+ * Personal sessions (2026-12-21: voucher hunting and a bike sale run beside the day job and the side project):
+ * `<id>.personal` (`jirallm personal`), or a pinned project unless marked work (`<id>.work`). Their tokens are
+ * not the day job's, so the day job's expected use (autoCaps, headroom) leaves them out.
+ */
+export function personalSessionIds(sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): Set<string> {
+  const ids = new Set<string>();
+  let files: string[];
+  try {
+    files = readdirSync(sessionsDir);
+  } catch {
+    return ids;
+  }
+  const has = new Set(files);
+  for (const f of files) {
+    const m = /^([0-9a-f-]{36})\.(personal|project)$/i.exec(f);
+    if (m && (m[2] === 'personal' || !has.has(`${m[1]}.work`))) ids.add(m[1]!.toLowerCase());
+  }
+  return ids;
+}
+
+/** Units per local day in the logs below `dirs` (recursively), from `sinceMs` up to `untilMs`; `skip`: session ids left out. */
+export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity, skip?: Set<string>): Record<string, number> {
   const byDay: Record<string, number> = {};
   const seen = new Set<string>();
   const walk = (dir: string) => {
@@ -53,6 +74,8 @@ export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity): Rec
     }
     for (const e of entries) {
       const p = path.join(dir, e.name);
+      // A skipped session: its transcript <id>.jsonl and its subagents' folder <id>/.
+      if (skip?.has(e.name.replace(/\.jsonl$/, '').toLowerCase())) continue;
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith('.jsonl')) {
         try {
@@ -330,7 +353,7 @@ export function unitsPerPercentHistory(samples: LimitSample[], root?: string): {
 }
 
 /** The caps "auto" stands for today; undefined while the recorded limits are too few. Cached per local day. */
-export function autoCaps(folder: string, opts: { now?: number; root?: string; limits?: string; cache?: string } = {}): AutoCaps | undefined {
+export function autoCaps(folder: string, opts: { now?: number; root?: string; limits?: string; cache?: string; personal?: Set<string> } = {}): AutoCaps | undefined {
   const now = opts.now ?? Date.now();
   const today = localDay(now);
   const key = folderKey(folder);
@@ -347,8 +370,10 @@ export function autoCaps(folder: string, opts: { now?: number; root?: string; li
   if (h && h.hours * 3600_000 >= AUTO_MIN_SPAN_MS && h.points >= AUTO_MIN_POINTS) {
     const start = new Date(now - 14 * DAY_MS);
     start.setHours(0, 0, 0, 0);
-    const all = usageByDay(logDirs(undefined, opts.root), start.getTime());
-    const mine = usageByDay(logDirs(folder, opts.root), start.getTime());
+    // The day job: every session but this project's and the personal ones.
+    const personal = opts.personal ?? personalSessionIds();
+    const all = usageByDay(logDirs(undefined, opts.root), start.getTime(), Infinity, personal);
+    const mine = usageByDay(logDirs(folder, opts.root), start.getTime(), Infinity, personal);
     const weekday: number[] = [];
     const weekend: number[] = [];
     for (let i = 1; i <= 14; i++) {

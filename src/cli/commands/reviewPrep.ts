@@ -25,7 +25,9 @@ export function reviewPrepPrompt(url: string): string {
     `/jirallm:review ${url}`,
     'jirallm started this session to prepare this review while the week has spare room; the user checks it later.',
     'Review it as the skill says, and post nothing: no GitHub review, comment or approval, no Slack message, no Jira change.',
-    'End with the review as a draft in your reply, then one line saying it is ready for the user to check.',
+    // A question as the last line: the stop hook turns it into a notice (toast, jirallm ui, Slack To-do); a plain
+    // "ready to check" raised none, and the user found the drafts only by looking (2026-12-21).
+    'End with the review as a draft in your reply, and make the very last line this question: Shall I post this review on GitHub?',
   ].join('\n');
 }
 

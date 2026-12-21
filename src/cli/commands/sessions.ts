@@ -235,6 +235,25 @@ export function pinSession(id: string, on = true, sessionsDir = path.join(os.tmp
 }
 
 /**
+ * A personal session (`jirallm personal`): not day-job work, so the day job's expected token use leaves it out
+ * (usage.ts). A pinned project counts as personal unless marked work (`--off` writes `<id>.work`).
+ */
+export function markPersonal(id: string, on = true, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): boolean {
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`Not a session id: ${id}`);
+  mkdirSync(sessionsDir, { recursive: true });
+  const personal = path.join(sessionsDir, `${id}.personal`);
+  const work = path.join(sessionsDir, `${id}.work`);
+  if (on) {
+    writeFileSync(personal, new Date().toISOString());
+    rmSync(work, { force: true });
+  } else {
+    rmSync(personal, { force: true });
+    writeFileSync(work, new Date().toISOString());
+  }
+  return on;
+}
+
+/**
  * A session the user works with around the clock (`jirallm pin --every-stop`): every turn the user or a
  * timer started notifies when it ends, not only one that asks (`<id>.everystop`, read by the stop hook).
  */

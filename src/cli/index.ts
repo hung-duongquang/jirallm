@@ -661,6 +661,22 @@ program
   .addHelpText('after', '\nExamples:\n  $ jirallm follow https://ws.slack.com/archives/C1/p1700000000000001\n  $ jirallm follow "PR #3270" https://github.com/o/r/actions/runs/44\n  $ jirallm follow https://news.ycombinator.com/item?id=123 https://github.com/me/sample\n');
 
 program
+  .command('personal [session]')
+  .description('Mark a Claude Code session personal (not day-job work: voucher hunting, a sale, a side project), so the day job\'s expected token use (usage --gate LEVEL, auto caps) leaves it out; pinned projects count as personal unless --off. Default: this session')
+  .option('--off', 'Mark it work instead')
+  .action(async (session: string | undefined, opts: { off?: boolean }) => {
+    try {
+      const id = session ?? process.env.CLAUDE_CODE_SESSION_ID;
+      if (!id) throw new Error('Which session? Pass its id, or run it inside the session.');
+      const { markPersonal } = await import('./commands/sessions.js');
+      const on = markPersonal(id, !opts.off);
+      console.log(on ? `Session ${id.slice(0, 8)} is personal: the day job's expected token use leaves it out.` : `Session ${id.slice(0, 8)} counts as day-job work.`);
+    } catch (err) {
+      exitOnError(err);
+    }
+  });
+
+program
   .command('pin [session]')
   .description(
     'Pin a Claude Code session as a long-running project (no ticket, worked on over days): watch --auto-close leaves it open, watch --auto-reopen starts it each workday and on news of what it follows (`jirallm follow` a dev.to article, HN or Reddit post, or GitHub repo), and "Get back to work" resumes it for a to-do or news, after the ticket work. With --folder: make a folder outside the workspace a project folder (its own CLAUDE.md and memory, no Jira context); sessions started there are pinned and served by this workspace\'s watch'

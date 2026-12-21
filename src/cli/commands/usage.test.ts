@@ -147,6 +147,8 @@ describe('account limits', () => {
     expect(autoCaps(l.folder, { now: NOW, root: l.root, limits, cache })).toBeUndefined(); // cached for today
     const a = autoCaps(l.folder, { now: NOW + 24 * H, root: l.root, limits, cache: cache + '2' });
     expect(a).toMatchObject({ week: 95_600, day: 19_120, unitsPerPercent: 1340, otherWeekday: 5000, otherWeekend: 0 });
+    // The other project's session is personal (voucher hunting): not the day job, so the project gets the whole 90%.
+    expect(autoCaps(l.folder, { now: NOW + 24 * H, root: l.root, limits, cache: cache + '3', personal: new Set(['x']) })).toMatchObject({ week: 120_600, otherWeekday: 0 });
     setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
     // With the sample stale, the auto caps stand in: 7 days 12.7k (today 1.7k + 3 days ago 11k) is under 95.6k.
     expect(gate(l.folder, { now: NOW + 24 * H, root: l.root, file: l.file, limits, cache: cache + '2' }).line).toMatch(/^OK: today 0k\/19k, 7 days 13k\/96k/);
