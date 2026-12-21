@@ -247,10 +247,36 @@ export function readLimitSamples(file = limitsFile()): LimitSample[] {
           return undefined;
         }
       })
-      .filter((s): s is LimitSample => !!s?.at);
+      .filter((s): s is LimitSample => !!s?.at)
+      .sort((x, y) => x.at.localeCompare(y.at))
+      .reduce(monotonic(), [] as LimitSample[]);
   } catch {
     return [];
   }
+}
+
+/**
+ * Each open session's status line records the limits from its own last API response, so an idle session
+ * writes old, lower numbers: at one second on 2026-12-21 the file held week 23, 24, 26, 28, 32, 36 and 37%,
+ * and the burn rate against those made the ramp stop. Within one window use only goes up: each sample
+ * keeps the highest reading so far for its week (and its 5-hour) window.
+ */
+function monotonic() {
+  const week = new Map<string, number>();
+  const five = new Map<string, number>();
+  return (out: LimitSample[], s: LimitSample): LimitSample[] => {
+    const r = { ...s };
+    if (typeof s.week === 'number' && s.weekResets) {
+      r.week = Math.max(s.week, week.get(s.weekResets) ?? -1);
+      week.set(s.weekResets, r.week);
+    }
+    if (typeof s.five === 'number' && s.fiveResets) {
+      r.five = Math.max(s.five, five.get(s.fiveResets) ?? -1);
+      five.set(s.fiveResets, r.five);
+    }
+    out.push(r);
+    return out;
+  };
 }
 
 /** Appends the status line's rate limits (at most every 5 minutes unless they changed); keeps two weeks. */
@@ -332,11 +358,14 @@ export function weekElapsed(resets: number, now: number): number {
   return Math.min(1, Math.max(0, frac));
 }
 
-/** The week's % used per hour over the last 45 min to 3 h of samples (same week window); undefined without one. */
+/** The week's % used per hour over about the last hour of samples (same week window); undefined without one. */
 export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date.now()): number | undefined {
   if (typeof latest.week !== 'number') return undefined;
   const at = Date.parse(latest.at);
-  const old = samples.find((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000 && at - Date.parse(x.at) >= 45 * 60_000);
+  // The newest sample at least an hour old (45 min when there is none); a morning burst three hours back
+  // kept the ramp off long after it ended when this took the oldest one within 3 h (2026-12-21).
+  const same = samples.filter((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000);
+  const old = same.filter((x) => at - Date.parse(x.at) >= 3600_000).at(-1) ?? same.filter((x) => at - Date.parse(x.at) >= 45 * 60_000).at(-1);
   if (!old || now - at > 3600_000) return undefined;
   return Math.max(0, (latest.week - old.week!) / ((at - Date.parse(old.at)) / 3600_000));
 }

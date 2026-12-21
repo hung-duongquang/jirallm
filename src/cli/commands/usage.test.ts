@@ -199,10 +199,30 @@ describe('working hours', () => {
       expect(weekElapsed(resets, new Date(2026, 11, 21, 23, 0).getTime())).toBeCloseTo(weekElapsed(resets, new Date(2026, 11, 22, 7, 0).getTime()), 6);
       const at = (min: number, week: number) => ({ at: new Date(mon + 14 * h + min * 60_000).toISOString(), week, weekResets: 'r' });
       const samples = [at(0, 25), at(30, 27), at(90, 30)];
-      expect(burnRate(samples, samples[2]!, mon + 14 * h + 91 * 60_000)).toBeCloseTo(3.33, 1);
+      expect(burnRate(samples, samples[2]!, mon + 14 * h + 91 * 60_000)).toBeCloseTo(3, 1);
       expect(burnRate([samples[2]!], samples[2]!, mon + 14 * h + 91 * 60_000)).toBeUndefined();
     } finally {
       process.env.JIRALLM_WORK_HOURS = was;
     }
+  });
+});
+
+describe('limit samples from idle sessions', () => {
+  it('keep the highest week reading so far, and the burn rate looks back about an hour', async () => {
+    const { readLimitSamples } = await import('./usage.js');
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'jl-rl-')), 'rl.jsonl');
+    const t = (m: number) => new Date(Date.UTC(2026, 11, 21, 5, 0) + m * 60_000).toISOString();
+    const r = 'reset';
+    const rows = [
+      { at: t(0), week: 30, weekResets: r },
+      { at: t(60), week: 34, weekResets: r },
+      { at: t(61), week: 24, weekResets: r }, // an idle session's old reading
+      { at: t(180), week: 37, weekResets: r },
+    ];
+    writeFileSync(file, rows.map((x) => JSON.stringify(x)).join('\n'));
+    const s = readLimitSamples(file);
+    expect(s.map((x) => x.week)).toEqual([30, 34, 34, 37]);
+    // Last hour-ish: 34 → 37 over two hours back to the newest sample ≥ 1 h old (t61) = 3 / 1.98 h.
+    expect(burnRate(s, s[3]!, Date.parse(t(181)))).toBeCloseTo(3 / (119 / 60), 2);
   });
 });
