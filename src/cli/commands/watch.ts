@@ -1311,7 +1311,13 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     }
     const lastSlack = existsSync(slackMarker) ? Date.parse(readFileSync(slackMarker, 'utf8').trim()) : NaN;
     if (watchSlack && !(Date.now() - lastSlack < slackEvery * 60_000 - 30_000)) {
-      const replies = await slackChanges(outputDir, opts.dryRun);
+      // Threads a running session follows first, at their 5-minute floor: a full round alone checks a thread as
+      // often as its own talk goes, so with --slack-every 1 (every run a full round) a followed thread quiet for
+      // three days was not checked for hours (2026-12-21: Trung's "merge đi" in #5b79's thread was never delivered).
+      const followed = followedSlackThreads();
+      const hot = followed.size ? await slackChanges(outputDir, opts.dryRun, undefined, Date.now(), followed) : [];
+      const rest = (await slackChanges(outputDir, opts.dryRun)).filter((c) => !hot.some((h) => h.line === c.line));
+      const replies = [...hot, ...rest];
       changes.push(...replies);
       // A reply (no new tag) in a thread the user was tagged in brings it back to the inbox.
       if (opts.tags && !opts.dryRun) surfaceTags(outputDir, bumpTagsOnReplies(outputDir, replies.map((c) => c.line)), opts.autoHandle);
