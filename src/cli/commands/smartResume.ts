@@ -43,9 +43,12 @@ export function workQueue(outputDir: string, sessions: SessionOverview[], max = 
       // Like any session: one that was working when the machine went down comes back too (2026-12-17, the
       // side-income project worked through the night, was cut off by a reboot and was not resumed).
       let score = news.length ? 30 + Math.min(news.length, 5) : why.length ? 20 : 0;
-      if (!score && ((s.midTurn && now - Date.parse(s.lastActivity) < MID_TURN_DAY_MS) || (s.lastOpen && s.triage?.verdict === 'working'))) {
+      // Open when VS Code or the machine went down: its timers (CronCreate, /loop) live in the session and stopped
+      // with it, so it comes back even when the triage calls it idle (2026-12-21: the side-income session, last
+      // prompted by the user 15 h before, ran its timers until the shutdown and was not brought back).
+      if (!score && ((s.midTurn && now - Date.parse(s.lastActivity) < MID_TURN_DAY_MS) || (s.lastOpen && Date.parse(s.lastActivity) > 0))) {
         score = 10;
-        why.push(s.midTurn ? 'project cut off mid-turn' : 'project open when you stopped, in progress');
+        why.push(s.midTurn ? 'project cut off mid-turn' : 'project open when you stopped (its timers stopped with it)');
       }
       if (score) ranked.push({ id: s.id, title: s.title || 'project', score, why, wake: news.length > 0, claims: [], at: s.lastActivity });
       continue;

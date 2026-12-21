@@ -579,7 +579,8 @@ async function handle(req, res) {
         const body = await readJsonBody(req);
         const list = lib.claudeSessions(resolveOutputDir(body.dir));
         // Only what needs you or is in progress (the triage), unless body.all: news for the others brings them back.
-        const keep = (s) => body.all || !s.triage || s.triage.verdict === 'act' || s.triage.verdict === 'working';
+        // A pinned project comes back even when idle: its timers stopped with it.
+        const keep = (s) => body.all || s.project || !s.triage || s.triage.verdict === 'act' || s.triage.verdict === 'working';
         const due = list.filter((s) => s.lastOpen && !s.running && keep(s) && (body.includeMaybe || !s.maybeRunning)).sort((a, b) => String(a.lastActivity).localeCompare(String(b.lastActivity)));
         const skipped = body.includeMaybe ? 0 : list.filter((s) => s.lastOpen && !s.running && s.maybeRunning).length;
         if (!due.length) {

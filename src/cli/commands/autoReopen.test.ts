@@ -71,6 +71,23 @@ describe('the workday of a pinned project', () => {
     expect(projectsToStart([project('a', '2026-12-11T15:00:00'), project('b', '2026-12-11T15:00:00')], {}, 0, mon).ids).toEqual(['a']);
   });
 
+  it('starts the newest session of a project folder that had a conversation, also when a shutdown cut it off today', () => {
+    const mon = at('2026-12-21T09:20:00');
+    const dir = 'C:/Users/me/side-income';
+    const sessions = [
+      // Started on 18 Dec and never talked to: nothing to resume.
+      project('empty', new Date(0).toISOString(), { cwd: dir }),
+      // An older session of the folder, handed off since.
+      project('old', '2026-12-20T10:00:00', { cwd: dir }),
+      // Its timers ran until 06:23 when VS Code closed: still open at the shutdown, so its day has not begun.
+      project('current', '2026-12-21T06:23:00', { cwd: 'c:\\Users\\me\\side-income', lastOpen: true }),
+    ];
+    expect(projectsToStart(sessions, {}, 0, mon).ids).toEqual(['current']);
+    // Ended by the user this morning (not open at a shutdown): its day has begun.
+    expect(projectsToStart([{ ...sessions[2], lastOpen: false }], {}, 0, mon).ids).toEqual([]);
+    expect(projectsToStart([sessions[0]], {}, 0, mon).ids).toEqual([]);
+  });
+
   it('starts it with the workday prompt', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'reopen-'));
     markWake('d', dir, Date.now(), 'day');

@@ -95,6 +95,17 @@ describe('smart resume (get back to work)', () => {
     expect(q.find((x) => x.id === 'night-shift')!.why[0]).toMatch(/open when you stopped/);
   });
 
+  it('brings back an idle pinned project open at the shutdown (its timers stopped), not one that never talked', () => {
+    const w = workspace();
+    const idle = { verdict: 'idle', why: 'no ticket, last prompt 15 h ago' } as const;
+    const q = workQueue(w.outputDir, [
+      session('timers', [], { project: true, triage: idle, lastOpen: true }),
+      session('empty', [], { project: true, triage: idle, lastOpen: true, lastActivity: new Date(0).toISOString() }),
+    ], 4, NOW, () => '');
+    expect(q.map((x) => x.id)).toEqual(['timers']);
+    expect(q[0].why[0]).toMatch(/timers stopped/);
+  });
+
   it('brings a pinned project back for news on what it follows, before a mere to-do', () => {
     const w = workspace();
     w.log(NOW - 3600_000, ['feed/hn/7: 1 new comment on "Show HN" — a: "how?"', 'feed/hn/8: points 1 → 9 on "Other"']);

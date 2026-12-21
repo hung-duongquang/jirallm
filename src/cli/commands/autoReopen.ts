@@ -79,7 +79,7 @@ const localDay = (t: Date) => `${t.getFullYear()}-${String(t.getMonth() + 1).pad
  * updated record of days.
  */
 export function projectsToStart(
-  sessions: Array<{ id: string; project?: boolean; running: boolean; lastActivity: string }>,
+  sessions: Array<{ id: string; project?: boolean; running: boolean; lastActivity: string; lastOpen?: boolean; cwd?: string }>,
   started: Record<string, string>,
   running: number,
   now: Date
@@ -88,10 +88,23 @@ export function projectsToStart(
   const next: Record<string, string> = {};
   const ids: string[] = [];
   const workday = now.getDay() >= 1 && now.getDay() <= 5 && now.getHours() >= DAY_FROM_HOUR && now.getHours() < DAY_UNTIL_HOUR;
+  // One session per project folder: the newest with a conversation. A session that never had one cannot be
+  // resumed, and one of the older sessions of a folder handed off since is not the project any more
+  // (2026-12-21: the workday opened an empty side-income session of 18 Dec, not the one its timers ran in).
+  const talked = (s: { lastActivity: string }) => Date.parse(s.lastActivity) > 0;
+  const newest = new Map<string, { id: string; lastActivity: string }>();
   for (const s of sessions) {
-    if (!s.project) continue;
-    // Worked on today (open now, or active earlier today): its day has begun.
-    if (s.running || localDay(new Date(s.lastActivity)) === day) next[s.id] = day;
+    if (!s.project || !talked(s) || !s.cwd) continue;
+    const key = s.cwd.replace(/\\/g, '/').toLowerCase();
+    const n = newest.get(key);
+    if (!n || s.lastActivity > n.lastActivity) newest.set(key, s);
+  }
+  const current = new Set([...newest.values()].map((s) => s.id));
+  for (const s of sessions) {
+    if (!s.project || !talked(s) || (s.cwd && !current.has(s.id))) continue;
+    // Worked on today (open now, or active earlier today and ended since): its day has begun. One that was still
+    // open when VS Code or the machine went down (its timers ran into the night) has not: it stopped unasked.
+    if (s.running || (localDay(new Date(s.lastActivity)) === day && !s.lastOpen)) next[s.id] = day;
     else if (started[s.id]) next[s.id] = started[s.id]!;
     if (next[s.id] === day || !workday || ids.length || running >= MAX_RUNNING) continue;
     ids.push(s.id);
@@ -174,7 +187,9 @@ export function autoReopenSessions(
   // A pinned project starts its workday by itself (after the news above, which may already have opened it).
   const reopened = new Set(due.map((d) => d.news.id));
   const day = projectsToStart(
-    sessions.filter((s) => !held[s.id] && !(s.project && !reopened.has(s.id) && !s.running && holds(s.id, s.title, ''))).map((s) => (reopened.has(s.id) ? { ...s, running: true } : s)),
+    sessions
+      .filter((s) => !held[s.id] && !(s.project && !reopened.has(s.id) && !s.running && holds(s.id, s.title, '')))
+      .map((s) => ({ ...s, running: s.running || reopened.has(s.id), cwd: s.project ? sessionCwd(s.id, sessionsDir) : undefined })),
     state.days ?? {},
     running + due.length,
     new Date(now)

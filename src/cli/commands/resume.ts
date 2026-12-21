@@ -377,6 +377,9 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
     return;
   }
   if (opts.forget) return;
+  // A pinned project open at the shutdown comes back even when idle: its timers (CronCreate, /loop) live in the
+  // session and stopped with it (2026-12-21: the side-income session was left closed as "idle").
+  const pinned = (sid: string) => existsSync(path.join(sessionsDir, `${sid}.project`));
   if (!id) {
     const list = openSessions(sessionsDir);
     if (!list.length) return console.log('No Claude sessions left open.');
@@ -385,8 +388,8 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
       const down = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id)));
       // Only what needs you or is in progress, unless --all: news for the others reopens them (closed-sessions toast).
       const judged = down.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) }));
-      const due = judged.filter((j) => opts.all || KEEP.has(j.t.verdict)).map((j) => j.s);
-      const left = judged.filter((j) => !opts.all && !KEEP.has(j.t.verdict));
+      const due = judged.filter((j) => opts.all || KEEP.has(j.t.verdict) || pinned(j.s.id)).map((j) => j.s);
+      const left = judged.filter((j) => !opts.all && !KEEP.has(j.t.verdict) && !pinned(j.s.id));
       for (const j of left) console.log(`Left closed (${VERDICT_LABEL[j.t.verdict]}): ${j.s.title.slice(0, 50)} — ${j.t.why}  [jirallm resume ${j.s.id}]`);
       if (!due.length) return console.log(left.length ? 'Nothing from the last shutdown needs you now (--all resumes them anyway).' : 'No session from the last shutdown is waiting to be resumed.');
       if (!last) console.log('No heartbeats yet (they start with plugin 0.60): resuming every session marked open.');
@@ -412,7 +415,7 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
     }
     const s = openSessions(sessionsDir).find((o) => o.id === id);
     const t = s && !opts.all ? verdictOf(s, opts, sessionsDir) : undefined;
-    if (t && !KEEP.has(t.verdict)) {
+    if (t && !KEEP.has(t.verdict) && !pinned(id)) {
       console.log(`Session ${id} is left closed (${VERDICT_LABEL[t.verdict]}): ${t.why}. News for it brings it back; jirallm resume ${id} opens it now.`);
       return;
     }
