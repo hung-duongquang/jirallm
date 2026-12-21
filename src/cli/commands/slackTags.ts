@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exportSlackThread, threadFrontmatter, type SlackClient, type SlackSearchMatch } from '../../lib/slack.js';
+import { exportSlackThread, parseSlackUrl, threadFrontmatter, type SlackClient, type SlackSearchMatch } from '../../lib/slack.js';
 import { closeUri, extensionAvailable, focusUri, handleUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { follow } from './follows.js';
 import { isRunning, openJirallmWindow } from './resume.js';
@@ -374,6 +374,43 @@ export function dismissThread(
 }
 
 /** `jirallm slack:dismiss <link or folder>`. */
+/**
+ * Dismiss from Slack itself (2026-12-21): the user's own :no_bell: reaction on a message that tags them is the
+ * same as Dismiss. Checked for tags of the last REACTION_DAYS not dismissed yet (at most REACTION_CHECKS per
+ * call, the newest first), and by the triage before it reads a thread or opens a session.
+ */
+export const DISMISS_REACTION = 'no_bell';
+const REACTION_DAYS = 2;
+const REACTION_CHECKS = 10;
+
+/** Whether the user reacted :no_bell: to the tag's message. */
+export async function reactedDismiss(client: Pick<SlackClient, 'call' | 'selfId'>, tag: Pick<SlackTag, 'url' | 'ts'>): Promise<boolean> {
+  const me = await client.selfId();
+  if (!me) return false;
+  const { channel } = parseSlackUrl(tag.url);
+  const r = await client.call<{ message?: { reactions?: { name: string; users?: string[] }[] } }>('reactions.get', { channel, timestamp: tag.ts, full: 'true' });
+  return !!r.message?.reactions?.some((x) => x.name === DISMISS_REACTION && x.users?.includes(me));
+}
+
+/** Dismisses the recent tags the user reacted :no_bell: to; returns their folders. Never throws. */
+export async function reactionDismissals(outputDir: string, client: Pick<SlackClient, 'call' | 'selfId'>, now = Date.now(), opts: { sessionsDir?: string } = {}): Promise<string[]> {
+  const tags = readTags(outputDir)
+    .tags.filter((t) => !t.dismissed && !t.muted && now - Number(t.ts) * 1000 < REACTION_DAYS * 86_400_000)
+    .sort((a, b) => Number(b.ts) - Number(a.ts))
+    .slice(0, REACTION_CHECKS);
+  const out: string[] = [];
+  for (const t of tags) {
+    try {
+      if (!(await reactedDismiss(client, t))) continue;
+      dismissThread(outputDir, t.dir, { sessionsDir: opts.sessionsDir, now });
+      out.push(t.dir);
+    } catch {
+      // Checked again next round.
+    }
+  }
+  return out;
+}
+
 export function runSlackDismiss(target: string, opts: { outputDir?: string } = {}): string {
   const outputDir = path.resolve(opts.outputDir ?? './jira-export');
   let dir = target.trim();

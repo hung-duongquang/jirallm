@@ -16,7 +16,7 @@ import { belowChanges, followedBelow } from './slackBelow.js';
 import { finishedItems, retireFollows } from './follows.js';
 import { runningSessionKeys, slackMentionChanges } from './slackMentions.js';
 import { checksSignature, defaultGh, describePrChange, fetchPrState, myOpenPrs, notifiedPrs, repoSlug, snapshotOf, toast, type Gh, type PrSnapshot } from './prStatus.js';
-import { bumpTagsOnReplies, pendingTriage, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
+import { bumpTagsOnReplies, pendingTriage, reactionDismissals, readTags, slackTagChanges, updateTag, type SlackTag } from './slackTags.js';
 import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { dismissUri, extensionAvailable, focusUri, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 import { tagHandlers, type TagHandler } from './who.js';
@@ -513,7 +513,7 @@ function toastNewTags(outputDir: string, tags: SlackTag[]): void {
   const vscode = extensionAvailable() && !installExtension();
   for (const t of tags.slice(-3)) {
     const title = t.repliedAt ? `${t.from} replied in ${t.where}, in a thread you were tagged in` : `${t.from} tagged you in ${t.where}`;
-    toast(`${title} → Claude looks at it in ${TAG_GRACE_S / 60} min`, [t.text], t.url, [
+    toast(`${title} → Claude looks at it in ${TAG_GRACE_S / 60} min`, [t.text, "Not for Claude? Dismiss, or react :no_bell: to it in Slack"], t.url, [
       ...(vscode ? [{ label: 'Dismiss', url: dismissUri(t.dir, workspace) }] : []),
       { label: 'Open in Slack', url: t.url },
     ]);
@@ -1352,7 +1352,13 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       // After the mentions: a tag in a thread a session now follows goes to that session instead.
       if (opts.tags) {
         try {
-          const tags = await slackTagChanges(outputDir, new SlackClient(await loadSlackAuth()), { dryRun: opts.dryRun });
+          const client = new SlackClient(await loadSlackAuth());
+          // A :no_bell: reaction of the user's in Slack on a message that tags them: Dismiss, before any session takes it on.
+          if (!opts.dryRun) {
+            const waved = await reactionDismissals(outputDir, client);
+            if (waved.length && !opts.quiet) console.log(`${stamp} dismissed by a :no_bell: reaction: ${waved.join(', ')}`);
+          }
+          const tags = await slackTagChanges(outputDir, client, { dryRun: opts.dryRun });
           changes.push(...tags.filter((t) => !t.quiet));
           if (!opts.dryRun) surfaceTags(outputDir, tags.flatMap((t) => (t.tag ? [t.tag] : [])), opts.autoHandle);
         } catch (err) {

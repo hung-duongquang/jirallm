@@ -2030,7 +2030,7 @@ program
 
 program
   .command('slack:dismiss <thread>')
-  .description('Done with a Slack thread that tags you (answered it in Slack, or it is chat): it leaves the inbox, no session follows it any more, a session that was there only for it is closed, and a later tag in it opens no session (it still shows). The same as Dismiss in jirallm ui')
+  .description('Done with a Slack thread that tags you (answered it in Slack, or it is chat): it leaves the inbox, no session follows it any more, a session that was there only for it is closed, and a later tag in it opens no session (it still shows). The same as Dismiss in jirallm ui or in the tag toast, or a :no_bell: reaction of yours on the tagging message in Slack')
   .option('--output-dir <path>', 'Export directory', './jira-export')
   .action(async (thread: string, opts: { outputDir?: string }) => {
     try {

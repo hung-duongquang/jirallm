@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { follow } from './follows.js';
 import { toast } from './prStatus.js';
-import { SLACK_DIR, openHandleTerminal, readTags, runningOwners, updateTag } from './slackTags.js';
+import { SLACK_DIR, dismissThread, openHandleTerminal, reactedDismiss, readTags, runningOwners, updateTag } from './slackTags.js';
+import { loadSlackAuth, SlackClient } from '../../lib/slack.js';
 
 export type Verdict = { kind: 'chat' | 'ticket' | 'request'; key?: string; summary: string };
 
@@ -108,20 +109,32 @@ export function applyVerdict(
 }
 
 /** Runs the headless triage and acts on it. A failed or unclear answer opens a session (never dropped). */
-/** Whether the user dismissed the thread (the toast's Dismiss, jirallm ui, `slack:dismiss`). */
-function dismissed(outputDir: string, dir: string): boolean {
+/** Whether the user dismissed the thread (the toast's Dismiss, jirallm ui, `slack:dismiss`, or a :no_bell: reaction in Slack). */
+async function dismissed(outputDir: string, dir: string, client?: Pick<SlackClient, 'call' | 'selfId'>): Promise<boolean> {
   const t = readTags(outputDir).tags.find((x) => x.dir === dir);
-  return !!(t?.dismissed || t?.muted);
+  if (!t) return false;
+  if (t.dismissed || t.muted) return true;
+  try {
+    const c = client ?? new SlackClient(await loadSlackAuth());
+    if (!(await reactedDismiss(c, t))) return false;
+    dismissThread(outputDir, dir);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export async function runSlackTriage(dir: string, opts: { outputDir?: string; grace?: string | number; sleep?: (ms: number) => Promise<void> } = {}): Promise<Outcome | 'dismissed'> {
+export async function runSlackTriage(
+  dir: string,
+  opts: { outputDir?: string; grace?: string | number; sleep?: (ms: number) => Promise<void>; client?: Pick<SlackClient, 'call' | 'selfId'> } = {}
+): Promise<Outcome | 'dismissed'> {
   if (!SLACK_DIR.test(dir)) throw new Error(`Not a Slack thread folder: ${dir}`);
   const outputDir = path.resolve(opts.outputDir ?? './jira-export');
   // --grace: the tag's toast offers Dismiss; the triage waits that long first, so a dismissed tag never opens a
   // session (2026-12-21: the user wanted to wave a tag off before any session took it on).
   const grace = Number(opts.grace ?? 0);
   if (grace > 0) await (opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(grace * 1000);
-  if (dismissed(outputDir, dir)) {
+  if (await dismissed(outputDir, dir, opts.client)) {
     console.log(`${dir}: dismissed by the user, left alone`);
     return 'dismissed';
   }
@@ -142,7 +155,7 @@ export async function runSlackTriage(dir: string, opts: { outputDir?: string; gr
   });
   const verdict = parseVerdict(out) ?? { kind: 'request' as const, summary: 'could not read it automatically: have a look' };
   // Dismissed while the headless Claude read it.
-  if (dismissed(outputDir, dir)) {
+  if (await dismissed(outputDir, dir, opts.client)) {
     console.log(`${dir}: dismissed by the user, left alone`);
     return 'dismissed';
   }

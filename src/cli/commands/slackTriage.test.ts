@@ -100,3 +100,42 @@ describe('runSlackTriage --grace', () => {
     expect(sleep).toHaveBeenCalledWith(120_000);
   });
 });
+
+describe('dismissing from Slack with a :no_bell: reaction', () => {
+  const setup = () => {
+    const out = path.join(mkdtempSync(path.join(tmpdir(), 'jl-bell-')), 'jira-export');
+    const now = Date.now();
+    const ts = (now / 1000 - 60).toFixed(6);
+    const dirs = ['c1-1700000000000001', 'c1-1700000000000002'];
+    for (const d of dirs) {
+      mkdirSync(path.join(out, 'slack', d), { recursive: true });
+      writeFileSync(path.join(out, 'slack', d, 'thread.md'), '# thread\n');
+    }
+    const url = 'https://x.slack.com/archives/C1/p1700000000000001';
+    writeFileSync(path.join(out, '.slack-tags.json'), JSON.stringify({ tags: dirs.map((dir) => ({ dir, url, from: 'HR', where: 'a group DM', text: 'like it', ts })) }));
+    return { out, dirs, ts, now };
+  };
+  // Me: U1. The first thread's tag has my :no_bell:, the second only someone else's.
+  const client = (mineOn: string) => ({
+    selfId: async () => 'U1',
+    call: async <T>(_m: string, p: Record<string, string>) =>
+      ({ message: { reactions: [{ name: 'no_bell', users: p.timestamp === mineOn ? ['U1'] : ['U2'] }] } }) as T,
+  });
+
+  it('dismisses the recent tags the user reacted to, not those someone else reacted to', async () => {
+    const { reactionDismissals } = await import('./slackTags.js');
+    const { out, ts, now } = setup();
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jl-bell-s-'));
+    const waved = await reactionDismissals(out, client(ts), now, { sessionsDir: sessions });
+    expect(waved).toEqual(['c1-1700000000000001', 'c1-1700000000000002']);
+    expect(readTags(out).tags.every((t) => t.dismissed && t.muted)).toBe(true);
+    const other = setup();
+    expect(await reactionDismissals(other.out, client('0'), other.now, { sessionsDir: sessions })).toEqual([]);
+  });
+
+  it('the triage leaves a thread alone once the user reacted :no_bell: to the tag', async () => {
+    const { out, dirs, ts } = setup();
+    expect(await runSlackTriage(dirs[0]!, { outputDir: out, client: client(ts) })).toBe('dismissed');
+    expect(readTags(out).tags.find((t) => t.dir === dirs[0])?.muted).toBe(true);
+  });
+});
