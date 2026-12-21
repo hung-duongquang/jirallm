@@ -17,7 +17,7 @@ import { workloadFactor } from './workload.js';
 const DAY_MS = 24 * 3600_000;
 
 /** day/week: units, "n%" or "auto" (worked out each day from the history, see autoCaps); pace: hold the project while the account's weekly limit is used ahead of its pace. */
-export type Cap = { day?: string; week?: string; pace?: boolean };
+export type Cap = { day?: string; week?: string; pace?: boolean; folder?: string };
 export type Budgets = { caps: Record<string, Cap>; unitsPerPercent?: number; calibratedAt?: string };
 
 export const budgetsFile = () => path.join(os.homedir(), '.config', 'jirallm', 'budgets.json');
@@ -165,6 +165,7 @@ export function setBudget(folder: string, caps: { day?: string; week?: string; p
     if (v === 'off') delete cap[k];
     else cap[k] = parseCap(v);
   }
+  cap.folder = path.resolve(folder);
   if (caps.pace === true) cap.pace = true;
   else if (caps.pace === false) delete cap.pace;
   if (cap.day || cap.week || cap.pace) b.caps[key] = cap;
@@ -460,6 +461,16 @@ export function headroom(
   const when = new Date(resets).toLocaleString();
   const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}); 5-hour ${five.toFixed(0)}%`;
   return { level, spare, reserve, line: `LEVEL: ${level} (${why})` };
+}
+
+/** The account's level now, from the first pinned project with pace on (its folder recorded by `pin --budget…`); normal without one. */
+export function accountLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
+  try {
+    const cap = Object.values(readBudgets(opts.file).caps).find((c) => c.pace && c.folder);
+    return cap ? headroom(cap.folder!, { now: opts.now, file: opts.file }).level : 'normal';
+  } catch {
+    return 'normal';
+  }
 }
 
 /** Why jirallm must not start this pinned project now ('' = go ahead). Never throws. */

@@ -1330,6 +1330,12 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       if (opts.forMe && !opts.dryRun) changes.push(...(await forMeChanges(outputDir, profile)));
       // The day job's load (open tickets, reviews asked), for how much a pinned side project may use (usage.ts headroom).
       if (!opts.dryRun) await (await import('./workload.js')).recordWorkload(profile);
+      // Spare room in the week (level ramp): prepare a waiting review in a session of its own (reviewPrep.ts).
+      if (opts.autoReopen && !opts.dryRun) {
+        const { reviewPrepRound } = await import('./reviewPrep.js');
+        const { accountLevel } = await import('./usage.js');
+        for (const l of reviewPrepRound(outputDir, { level: () => accountLevel() })) console.log(`${stamp} ${l}`);
+      }
     }
     const lastSlack = existsSync(slackMarker) ? Date.parse(readFileSync(slackMarker, 'utf8').trim()) : NaN;
     if (watchSlack && !(Date.now() - lastSlack < slackEvery * 60_000 - 30_000)) {

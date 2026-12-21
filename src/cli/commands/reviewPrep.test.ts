@@ -1,0 +1,32 @@
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PREP_MAX_RUNNING, reviewPrepPrompt, reviewPrepRound, type ReviewRequest } from './reviewPrep.js';
+
+const pr = (n: number, at: string): ReviewRequest => ({ url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', title: `ZOD-${n}: thing`, createdAt: at });
+
+describe('reviewPrepRound', () => {
+  it('on ramp starts one session per round for the oldest waiting PR, each PR once, at most 3 running', () => {
+    const out = mkdtempSync(path.join(os.tmpdir(), 'jl-prep-'));
+    const list = () => [pr(1, '2026-12-01'), pr(2, '2026-12-02'), pr(3, '2026-12-03'), pr(4, '2026-12-04')];
+    const started: { prompt: string; name: string; id: string }[] = [];
+    const start = (prompt: string, name: string, id: string) => started.push({ prompt, name, id });
+    const running = () => true;
+    expect(reviewPrepRound(out, { level: () => 'normal', list, start, running })).toEqual([]);
+    for (let i = 0; i < 5; i++) reviewPrepRound(out, { level: () => 'ramp', list, start, running });
+    expect(started.map((s) => s.prompt.split('\n')[0])).toEqual(['/jirallm:review https://github.com/o/r/pull/1', '/jirallm:review https://github.com/o/r/pull/2', '/jirallm:review https://github.com/o/r/pull/3']);
+    expect(started).toHaveLength(PREP_MAX_RUNNING);
+    expect(started[0]!.name).toMatch(/^Review prep: PR #1 r · #/);
+    // One finished: the next PR, never the same one again.
+    reviewPrepRound(out, { level: () => 'ramp', list, start, running: (id) => id !== started[0]!.id });
+    expect(started.at(-1)!.prompt).toMatch(/pull\/4/);
+    expect(started).toHaveLength(4);
+  });
+
+  it('prompts with the link only and forbids posting', () => {
+    const p = reviewPrepPrompt('https://github.com/o/r/pull/9');
+    expect(p).not.toMatch(/ZOD-/);
+    expect(p).toMatch(/post nothing/);
+  });
+});
