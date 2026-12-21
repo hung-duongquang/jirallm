@@ -24,7 +24,9 @@ export function newSessionUri(token: string, cwd: string): string {
 }
 
 /** How the new session starts besides its prompt: a set session id and name (a project handoff, handoff.ts). */
-export type StartArgs = { sessionId?: string; name?: string };
+export type StartArgs = { sessionId?: string; name?: string; model?: string };
+
+const MODEL = /^[a-z0-9][a-z0-9.\-[\]]{1,40}$/i;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,7 +35,7 @@ export function savePrompt(prompt: string, dir = newPromptsDir(), args: StartArg
   const token = randomBytes(8).toString('hex');
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, `${token}.txt`), prompt);
-  if (args.sessionId || args.name) writeFileSync(path.join(dir, `${token}.json`), JSON.stringify(args));
+  if (args.sessionId || args.name || args.model) writeFileSync(path.join(dir, `${token}.json`), JSON.stringify(args));
   return token;
 }
 
@@ -46,6 +48,7 @@ export function takeArgs(token: string, dir = newPromptsDir()): StartArgs {
     const out: StartArgs = {};
     if (typeof raw.sessionId === 'string' && UUID.test(raw.sessionId)) out.sessionId = raw.sessionId;
     if (typeof raw.name === 'string' && raw.name.trim()) out.name = raw.name.replace(/[\r\n"]/g, ' ').trim().slice(0, 100);
+    if (typeof raw.model === 'string' && MODEL.test(raw.model)) out.model = raw.model;
     return out;
   } catch {
     return {};
@@ -54,9 +57,9 @@ export function takeArgs(token: string, dir = newPromptsDir()): StartArgs {
   }
 }
 
-/** claude's arguments for a start: --session-id, --name, then the prompt. */
+/** claude's arguments for a start: --session-id, --name, --model, then the prompt. */
 export function claudeArgs(prompt: string, args: StartArgs): string[] {
-  return [...(args.sessionId ? ['--session-id', args.sessionId] : []), ...(args.name ? ['--name', args.name] : []), ...(prompt ? [prompt] : [])];
+  return [...(args.sessionId ? ['--session-id', args.sessionId] : []), ...(args.name ? ['--name', args.name] : []), ...(args.model ? ['--model', args.model] : []), ...(prompt ? [prompt] : [])];
 }
 
 /** The saved prompt for a token, removed once read ('' when there is none). */

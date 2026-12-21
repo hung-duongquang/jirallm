@@ -47,5 +47,9 @@ describe('jirallm handoff', () => {
     expect(takeArgs(token, dir)).toEqual({ name: 'Side  x  income' });
     expect(claudeArgs('hi', { sessionId: NEW, name: 'P' })).toEqual(['--session-id', NEW, '--name', 'P', 'hi']);
     expect(baseTitle('Side-income handoff · #6c92')).toBe('Side-income handoff');
+    const t2 = savePrompt('hi', dir, { name: 'P', model: 'fable' });
+    expect(takeArgs(t2, dir)).toEqual({ name: 'P', model: 'fable' });
+    expect(claudeArgs('hi', { model: 'fable' })).toEqual(['--model', 'fable', 'hi']);
+    expect(takeArgs(savePrompt('hi', dir, { model: 'x; rm -rf' }), dir)).toEqual({});
   });
 });

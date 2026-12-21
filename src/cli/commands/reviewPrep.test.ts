@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PREP_MAX_RUNNING, reviewPrepPrompt, reviewPrepRound, type ReviewRequest } from './reviewPrep.js';
+import { PREP_MAX_RUNNING, PREP_MAX_WAITING, reviewPrepPrompt, reviewPrepRound, type ReviewRequest } from './reviewPrep.js';
 
 const pr = (n: number, at: string): ReviewRequest => ({ url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', title: `ZOD-${n}: thing`, createdAt: at });
 
@@ -22,6 +22,22 @@ describe('reviewPrepRound', () => {
     reviewPrepRound(out, { level: () => 'ramp', list, start, running: (id) => id !== started[0]!.id });
     expect(started.at(-1)!.prompt).toMatch(/pull\/4/);
     expect(started).toHaveLength(4);
+  });
+
+  it('frees the slot of a prep session that finished but stays open, and stops at 6 drafts waiting', () => {
+    const out = mkdtempSync(path.join(os.tmpdir(), 'jl-prep-'));
+    const list = () => Array.from({ length: 12 }, (_, i) => pr(i + 1, `2026-12-${String(i + 1).padStart(2, '0')}`));
+    const started: string[] = [];
+    const start = (_p: string, _n: string, id: string) => started.push(id);
+    const running = () => true;
+    for (let i = 0; i < 4; i++) reviewPrepRound(out, { level: () => 'ramp', list, start, running, state: () => 'working' });
+    expect(started).toHaveLength(PREP_MAX_RUNNING);
+    // All open, all done (posted, answered): they no longer hold slots.
+    reviewPrepRound(out, { level: () => 'ramp', list, start, running, state: () => 'idle' });
+    expect(started).toHaveLength(PREP_MAX_RUNNING + 1);
+    // Drafts the user has not checked yet: no more than PREP_MAX_WAITING.
+    for (let i = 0; i < 10; i++) reviewPrepRound(out, { level: () => 'ramp', list, start, running, state: () => 'waiting' });
+    expect(started).toHaveLength(PREP_MAX_WAITING);
   });
 
   it('prompts with the link only and forbids posting', () => {

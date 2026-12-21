@@ -8,12 +8,21 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { newPromptsDir, newSessionUri, savePrompt } from './newSession.js';
 import { isRunning, openJirallmWindow } from './resume.js';
+import { asksOf, endsMidTurn } from './sessions.js';
 
 export const PREP_MAX_RUNNING = 3;
+/** Drafts waiting for the user's answer: no new preparation past this many, so the checks don't pile up. */
+export const PREP_MAX_WAITING = 6;
+/**
+ * The model prep sessions start on. Fable has its own weekly allowance, which stood unused while the shared
+ * week was far behind pace (2026-12-21); JIRALLM_PREP_MODEL overrides it ('' = Claude Code's default).
+ */
+export const prepModel = () => process.env.JIRALLM_PREP_MODEL ?? 'fable';
 const STATE = '.review-prep.json';
 
 export type ReviewRequest = { url: string; number: number; repo: string; title: string; createdAt: string; isDraft?: boolean };
@@ -45,10 +54,23 @@ export function listReviewRequests(): ReviewRequest[] {
 }
 
 /** Starts the session in a VS Code terminal of the workspace (else a terminal window), under a known id. */
-function startSession(workspace: string, prompt: string, name: string, sessionId: string): void {
-  const token = savePrompt(prompt, newPromptsDir(), { sessionId, name });
+function startSession(workspace: string, prompt: string, name: string, sessionId: string, model?: string): void {
+  const token = savePrompt(prompt, newPromptsDir(), { sessionId, name, ...(model && { model }) });
   if (extensionAvailable() && !installExtension()) openUri(newSessionUri(token, workspace));
   else openJirallmWindow(['new', '--start', token], workspace, 'claude');
+}
+
+/** What an open prep session is doing: a transcript not written yet counts as working (it is starting). */
+export function sessionState(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): 'working' | 'waiting' | 'idle' {
+  if (asksOf(id, sessionsDir)) return 'waiting';
+  let transcript = '';
+  try {
+    transcript = readFileSync(path.join(sessionsDir, `${id}.start`), 'utf8').split('\n')[2]?.trim() ?? '';
+  } catch {
+    // not handshaken yet
+  }
+  if (!transcript || !existsSync(transcript)) return 'working';
+  return endsMidTurn(transcript) ? 'working' : 'idle';
 }
 
 export type PrepDeps = {
@@ -56,6 +78,8 @@ export type PrepDeps = {
   list?: () => ReviewRequest[];
   start?: (prompt: string, name: string, sessionId: string) => void;
   running?: (sessionId: string) => boolean;
+  /** working: mid-turn; waiting: stopped on a question the user has not answered. */
+  state?: (sessionId: string) => 'working' | 'waiting' | 'idle';
   now?: number;
 };
 
@@ -70,14 +94,19 @@ export function reviewPrepRound(outputDir: string, deps: PrepDeps): string[] {
     } catch {
       state = {};
     }
+    // A finished prep session left open (posted, answered) took a slot for good: the first three of
+    // 2026-12-21 blocked the other fourteen. Only sessions still working count, and drafts waiting for the user.
     const running = deps.running ?? ((id: string) => isRunning(id));
-    if (Object.values(state).filter((s) => running(s.session)).length >= PREP_MAX_RUNNING) return [];
+    const stateOf = deps.state ?? sessionState;
+    const live = Object.values(state).filter((s) => running(s.session)).map((s) => stateOf(s.session));
+    if (live.filter((s) => s === 'working').length >= PREP_MAX_RUNNING) return [];
+    if (live.filter((s) => s === 'waiting').length >= PREP_MAX_WAITING) return [];
     const next = (deps.list ?? listReviewRequests)().find((p) => !state[p.url]);
     if (!next) return [];
     const session = randomUUID();
     const name = `Review prep: PR #${next.number} ${next.repo.split('/').pop() ?? ''} · #${session.slice(0, 4)}`;
     const workspace = path.dirname(path.resolve(outputDir));
-    (deps.start ?? ((p, n, id) => startSession(workspace, p, n, id)))(reviewPrepPrompt(next.url), name, session);
+    (deps.start ?? ((p, n, id) => startSession(workspace, p, n, id, prepModel())))(reviewPrepPrompt(next.url), name, session);
     state[next.url] = { at: new Date(deps.now ?? Date.now()).toISOString(), session };
     writeFileSync(file, JSON.stringify(state, null, 2));
     return [`review prep: started "${name}" for ${next.url} (the week has spare room)`];
