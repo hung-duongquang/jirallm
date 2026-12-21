@@ -66,3 +66,19 @@ describe('Slack-asked PRs', () => {
     expect(reviewPrepRound(out, { level: () => 'hold', list, start, running: () => false, asked })).toEqual([]);
   });
 });
+
+describe('Slack-asked PRs and full slots', () => {
+  it('get one slot past the three working sessions', () => {
+    const out = mkdtempSync(path.join(os.tmpdir(), 'jl-prep-'));
+    const list = () => [pr(1, '2026-12-01'), pr(2, '2026-12-02'), pr(3, '2026-12-03'), pr(4, '2026-12-04'), pr(9, '2026-12-21')];
+    const started: string[] = [];
+    const start = (p: string) => started.push(p.split('\n')[0]!.split('/').pop()!);
+    const deps = { level: () => 'ramp', list, start, running: () => true, state: () => 'working' as const };
+    for (let i = 0; i < 3; i++) reviewPrepRound(out, deps);
+    expect(started).toEqual(['1', '2', '3']);
+    reviewPrepRound(out, deps);
+    expect(started).toHaveLength(3);
+    reviewPrepRound(out, { ...deps, asked: new Set(['o/r#9']) });
+    expect(started).toEqual(['1', '2', '3', '9']);
+  });
+});

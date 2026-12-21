@@ -129,9 +129,11 @@ export function reviewPrepRound(outputDir: string, deps: PrepDeps): string[] {
     const running = deps.running ?? ((id: string) => isRunning(id));
     const stateOf = deps.state ?? sessionState;
     const live = Object.values(state).filter((s) => running(s.session)).map((s) => stateOf(s.session));
-    if (live.filter((s) => s === 'working').length >= PREP_MAX_RUNNING) return [];
+    const working = live.filter((s) => s === 'working').length;
     if (live.filter((s) => s === 'waiting').length >= PREP_MAX_WAITING) return [];
-    const waiting = (deps.list ?? listReviewRequests)().filter((p) => !state[p.url]);
+    const all = (deps.list ?? listReviewRequests)().filter((p) => !state[p.url]);
+    // Full slots hold spare-room prep only: a PR a colleague asked for gets one extra slot.
+    const waiting = working >= PREP_MAX_RUNNING + 1 ? [] : working >= PREP_MAX_RUNNING ? all.filter((p) => asked.has(prKey(p.url))) : all;
     // Asked for in Slack first; on a normal level only those.
     const next = waiting.find((p) => asked.has(prKey(p.url))) ?? (level === 'ramp' ? waiting[0] : undefined);
     if (!next) return [];
