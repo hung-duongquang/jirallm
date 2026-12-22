@@ -93,6 +93,7 @@ const isUserPrompt = (e) =>
     (Array.isArray(e.message?.content) && e.message.content.some((c) => c.type === 'text') && !e.message.content.some((c) => c.type === 'tool_result')));
 
 /** "<someone> asked (about …):" / "wants to know …:" / "hỏi …:" before the question: a reported question. */
+const BACKGROUND = /\b(?:running in the background|(?:I'll|I will) (?:report|come back|get back to you|let you know|tell you)(?: back)? (?:when|once|as soon as))\b/i;
 const REPORTED = /\b(?:asked|asks|wants to know|wondered|vroeg|hỏi)\b[^:?]*:/i;
 /** A reply that says there is nothing for the user: a question still pending from before is settled. */
 // "You don't need to do anything for now", "I'd drop my proposed reply": the session withdrew its ask itself, and
@@ -122,7 +123,11 @@ export function questionOf(reply) {
     .replace(/\s+/g, ' ');
   // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
   // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
-  const asked = tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
+  // A reply that starts background work and says it will report back is not waiting on the user: its
+  // question marks name what the work looks into ("- **Upwork:** do the prices … match the market?",
+  // 2026-12-22, the side-income ramp cycle); only an explicit ask below still counts.
+  const background = BACKGROUND.test(text);
+  const asked = background ? [] : tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
   const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go|(?:waiting|wait) for you to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge)|(?:you still need|it's up to you|only you can) to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge))\b[^.!\n]*/i.exec(tail);
   if (waits) return waits[0].trim();

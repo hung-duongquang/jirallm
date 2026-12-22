@@ -268,6 +268,9 @@ function threadRefs(threadFile) {
 /** Names the session in `jirallm ui` (Claude sessions): its Slack thread title, else its first prompt. */
 function saveUiTitle(sessionId, text) {
   const line = text.replace(/\s+/g, ' ').trim();
+  // A handoff's first prompt is not a name: jirallm already titled the session after the one it replaces
+  // (2026-12-22, the side-income successor's notices read "You take over this project from …").
+  if (/^You take over this project from the earlier session #/.test(line) && existsSync(path.join(sessionsDir, `${sessionId}.title`))) return;
   if (line) writeFileSync(path.join(sessionsDir, `${sessionId}.title`), line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1)}…` : line);
 }
 

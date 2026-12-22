@@ -23,6 +23,12 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('background research that will report back is not a question, an explicit ask still is', () => {
+    const reply = 'Two research checks are running in the background, both read-only:\n\n- **Fiverr:** can a seller in Vietnam get paid out?\n- **Upwork:** do the prices in the three small listing drafts match the market?\n\nI\'ll report when they\'re done.';
+    expect(run(reply, 'Read the ramp-cycle skill and follow it.')).toBeUndefined();
+    expect(run('The check is running in the background. Shall I also draft the Fiverr gig?', 'go')).toMatch(/Shall I/);
+  });
+
   it("a turn the user's own prompt started that ends without a question clears the pending one", () => {
     expect(run('The re-review is posted on PR #3663 as a comment review.', 'ok', 'Shall I post the re-review?')).toBeUndefined();
     // A change report turn does not answer it.
