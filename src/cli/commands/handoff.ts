@@ -62,7 +62,7 @@ export function moveProjectMarks(oldId: string, newId: string, sessionsDir: stri
 
 /** The context of a transcript's last model call (what resuming it re-reads first), 0 when unknown. */
 export function transcriptContextTokens(file: string, maxBytes = 512 * 1024): number {
-  let text = '';
+  let text: string;
   try {
     const fd = openSync(file, 'r');
     try {
