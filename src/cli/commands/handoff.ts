@@ -96,6 +96,6 @@ export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<s
   else openJirallmWindow(['new', '--start', token], cwd, 'claude');
   // The old session is still ending its turn: /exit once it is idle.
   await new Promise((r) => setTimeout(r, opts.closeAfterMs ?? 20_000));
-  if (opts.open || extensionAvailable()) open(closeUri(oldId));
+  if (opts.open || extensionAvailable()) open(closeUri(oldId, { handoff: true }));
   return `#${oldId.slice(0, 4)} handed off to #${newId.slice(0, 4)} "${name}" (moved: ${moved.join(', ') || 'nothing'})`;
 }

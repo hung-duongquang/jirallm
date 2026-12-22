@@ -44,3 +44,11 @@ describe('resumeUri', () => {
     expect([q.get('id'), q.get('cwd'), q.get('title')]).toEqual(['abc-1', 'C:/my work', 'PR #3151 & more']);
   });
 });
+
+describe('closeUri', () => {
+  it('marks a handoff close, which also closes the terminal in front of the user', async () => {
+    const { closeUri } = await import('./vscodeExtension.js');
+    expect(closeUri('48f1bf0d-2648-4b1f-a75c-88bf6339c181')).not.toMatch(/handoff/);
+    expect(closeUri('48f1bf0d-2648-4b1f-a75c-88bf6339c181', { handoff: true })).toMatch(/\/close\?id=48f1bf0d-2648-4b1f-a75c-88bf6339c181&handoff=1$/);
+  });
+});

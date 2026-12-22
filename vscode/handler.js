@@ -174,7 +174,8 @@ exports.handleUri = async (api, uri) => {
             log(`close ${id}: no terminal in this window`);
             return;
           }
-          if (vscode.window.activeTerminal === terminal && vscode.window.state.focused) {
+          // A handoff closes it anyway: its project goes on in the new session's terminal.
+          if (q.get('handoff') !== '1' && vscode.window.activeTerminal === terminal && vscode.window.state.focused) {
             log(`close ${id}: skipped, it is the terminal in front of the user`);
             return;
           }

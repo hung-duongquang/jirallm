@@ -159,9 +159,14 @@ export function focusUri(id: string, cwd: string): string {
   return `vscode://${EXTENSION_ID}/focus?${q.toString()}`;
 }
 
-/** Link that ends a session by typing /exit in its VS Code terminal (`watch --auto-close`); never the terminal in front of the user. */
-export function closeUri(id: string): string {
-  return `vscode://${EXTENSION_ID}/close?${new URLSearchParams({ id }).toString()}`;
+/**
+ * Link that types /exit in a session's terminal. `handoff`: its project moved to a new session, so it closes
+ * even when it is the terminal in front of the user (the bike sale's old session stayed open next to the new
+ * one, 2026-12-22); other closes skip that terminal.
+ */
+export function closeUri(id: string, opts: { handoff?: boolean } = {}): string {
+  const base = `vscode://${EXTENSION_ID}/close?${new URLSearchParams({ id }).toString()}`;
+  return opts.handoff ? `${base}&handoff=1` : base;
 }
 
 /** Link that starts a new Claude session in VS Code for a Slack thread that tags the user (`jirallm slack:handle <dir>`). */
