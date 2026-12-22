@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { weekElapsed } from './usage.js';
+import { noteFreeReset, weekElapsed } from './usage.js';
 
 export type UsageScreen = { at: string; session?: number; week?: number; models: Record<string, number> };
 
@@ -59,6 +59,7 @@ export function readUsageScreen(opts: { now?: number; file?: string; run?: () =>
   try {
     const fresh = parseUsageScreen((opts.run ?? runScreen)(), new Date(now).toISOString());
     if (!fresh) return cached;
+    if (!opts.file) noteFreeReset(fresh.week, now);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(fresh));
     return fresh;

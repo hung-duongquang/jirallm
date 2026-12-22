@@ -226,3 +226,42 @@ describe('limit samples from idle sessions', () => {
     expect(burnRate(s, s[3]!, Date.parse(t(181)))).toBeCloseTo(3 / (119 / 60), 2);
   });
 });
+
+describe('holiday promotion', () => {
+  it('counts usage at half in the promotion and not outside it', async () => {
+    const { usageMultiplier } = await import('./usage.js');
+    expect(usageMultiplier(Date.parse('2026-12-22T03:00:00Z'))).toBe(2);
+    expect(usageMultiplier(Date.parse('2027-01-04T01:00:00Z'))).toBe(1);
+  });
+
+  it('a free reset due inside the week opens a free window until shortly before its deadline', async () => {
+    const { freeWindowEnd } = await import('./usage.js');
+    const r = { by: '2026-12-25T07:59:00Z' };
+    // This week resets before the deadline: the reset would clear nothing the natural one does not.
+    expect(freeWindowEnd({ weekResets: '2026-12-23T22:00:00Z' }, Date.parse('2026-12-22T03:00:00Z'), r)).toBeUndefined();
+    // Next week: free until 45 minutes before the deadline.
+    const end = freeWindowEnd({ weekResets: '2026-12-30T22:00:00Z' }, Date.parse('2026-12-24T02:00:00Z'), r);
+    expect(end).toBe(Date.parse('2026-12-25T07:14:00Z'));
+    expect(freeWindowEnd({ weekResets: '2026-12-30T22:00:00Z' }, Date.parse('2026-12-25T07:20:00Z'), r)).toBeUndefined();
+    expect(freeWindowEnd({ weekResets: '2026-12-30T22:00:00Z' }, Date.parse('2026-12-24T02:00:00Z'), { ...r, usedAt: '2026-12-24T01:00:00Z' })).toBeUndefined();
+  });
+
+  it('notes the pressed reset from the usage screen, reminds once before the deadline, and readings start over', async () => {
+    const { freeResetReminder, noteFreeReset, readFreeReset, readLimitSamples } = await import('./usage.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = (await import('node:path')).default;
+    const dir = mkdtempSync(path.join(tmpdir(), 'jl-free-'));
+    const file = path.join(dir, 'free.json');
+    const limits = path.join(dir, 'limits.jsonl');
+    writeFileSync(file, JSON.stringify({ by: '2026-12-25T07:59:00Z' }));
+    writeFileSync(limits, JSON.stringify({ at: '2026-12-25T05:00:00Z', week: 40, five: 20, weekResets: '2026-12-30T22:00:00Z' }) + '\n');
+    expect(freeResetReminder(Date.parse('2026-12-25T05:30:00Z'), { file, limits })).toBeUndefined();
+    expect(freeResetReminder(Date.parse('2026-12-25T06:50:00Z'), { file, limits })).toMatch(/press Reset for free/);
+    expect(freeResetReminder(Date.parse('2026-12-25T06:55:00Z'), { file, limits })).toBeUndefined(); // once
+    expect(noteFreeReset(35, Date.parse('2026-12-25T07:00:00Z'), { file, limits })).toBe(false);
+    expect(noteFreeReset(2, Date.parse('2026-12-25T07:01:00Z'), { file, limits })).toBe(true);
+    expect(readFreeReset(file).usedAt).toBe('2026-12-25T07:01:00.000Z');
+    void readLimitSamples;
+  });
+});

@@ -1393,6 +1393,17 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
           const client = new SlackClient(await loadSlackAuth());
           // A :no_bell: reaction of the user's in Slack on a message that tags them: Dismiss, before any session takes it on.
           if (!opts.dryRun) {
+            // The holiday free limit reset: a reminder to press it before it expires (or when a limit blocks).
+            try {
+              const { freeResetReminder } = await import('./usage.js');
+              const say = freeResetReminder(Date.now());
+              if (say) {
+                toast('Claude usage', [say], 'https://claude.ai/settings/usage', [{ label: 'Open', url: 'https://claude.ai/settings/usage' }]);
+                console.log(await (await import('./notify.js')).remindPhone(say));
+              }
+            } catch {
+              // Next round.
+            }
             // Phone reminders of questions no longer open (a missed `asks --done`) leave Slack's To-do list.
             try {
               const swept = await (await import('./notify.js')).sweepPhone(client);

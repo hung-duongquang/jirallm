@@ -261,18 +261,22 @@ export function readLimitSamples(file = limitsFile()): LimitSample[] {
  * and the burn rate against those made the ramp stop. Within one window use only goes up: each sample
  * keeps the highest reading so far for its week (and its 5-hour) window.
  */
-function monotonic() {
+function monotonic(resetAt = readFreeReset().usedAt) {
   const week = new Map<string, number>();
   const five = new Map<string, number>();
+  // A free limit reset clears the windows without moving their reset times: readings after it start over.
+  const after = (s: LimitSample) => (resetAt && s.at >= resetAt ? '+' : '');
   return (out: LimitSample[], s: LimitSample): LimitSample[] => {
     const r = { ...s };
     if (typeof s.week === 'number' && s.weekResets) {
-      r.week = Math.max(s.week, week.get(s.weekResets) ?? -1);
-      week.set(s.weekResets, r.week);
+      const k = s.weekResets + after(s);
+      r.week = Math.max(s.week, week.get(k) ?? -1);
+      week.set(k, r.week);
     }
     if (typeof s.five === 'number' && s.fiveResets) {
-      r.five = Math.max(s.five, five.get(s.fiveResets) ?? -1);
-      five.set(s.fiveResets, r.five);
+      const k = s.fiveResets + after(s);
+      r.five = Math.max(s.five, five.get(k) ?? -1);
+      five.set(k, r.five);
     }
     out.push(r);
     return out;
@@ -528,6 +532,86 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
  * scaled by the Jira workload factor). ramp: at least RAMP_SPARE points spare and the 5-hour window below
  * RAMP_FIVE_MAX; hold: over the gate; normal otherwise, or without the history to judge.
  */
+/*
+ * Usage promotions (2026-12-22, the holiday offer): from Dec 21 11am PT to Jan 3 4pm PT everything counts half
+ * toward the 5-hour and weekly limits, Fable included, and each account gets one free reset of both windows to
+ * use by Dec 24 11:59pm PT (reset times stay). The percentages already show the half cost; what the history
+ * does not know is that the day job's usual use now costs half as many points.
+ */
+export const PROMOS: { x: number; from: string; until: string }[] = [{ x: 2, from: '2026-12-21T19:00:00Z', until: '2027-01-04T00:00:00Z' }];
+
+/** How many times further usage goes at time t (2 = counts half), 1 outside a promotion. */
+export function usageMultiplier(t: number, promos = PROMOS): number {
+  return promos.find((p) => t >= Date.parse(p.from) && t < Date.parse(p.until))?.x ?? 1;
+}
+
+export const freeResetFile = () => path.join(os.homedir(), '.config', 'jirallm', 'free-reset.json');
+export type FreeReset = { by?: string; usedAt?: string; remindedAt?: string };
+
+export function readFreeReset(file = freeResetFile()): FreeReset {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as FreeReset;
+  } catch {
+    return {};
+  }
+}
+
+export function writeFreeReset(r: FreeReset, file = freeResetFile()): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(r, null, 2));
+}
+
+/** Pressing the reset this many minutes before its deadline at the latest. */
+export const FREE_RESET_MARGIN_MIN = 45;
+/** In the free window, ramp while the week stays below this (the day job must not hit the limit before the reset). */
+export const FREE_WEEK_MAX = 85;
+
+/**
+ * The end of the free window, else undefined: an unused free reset whose deadline falls inside the current
+ * week. Everything the week uses before it is pressed is cleared, so the best moment is just before the
+ * deadline, and until then spare usage costs nothing.
+ */
+export function freeWindowEnd(sample: Pick<LimitSample, 'weekResets'> | undefined, now: number, r: FreeReset = readFreeReset()): number | undefined {
+  if (!r.by || r.usedAt || !sample?.weekResets) return undefined;
+  const end = Date.parse(r.by) - FREE_RESET_MARGIN_MIN * 60_000;
+  return now < end && Date.parse(sample.weekResets) > Date.parse(r.by) ? end : undefined;
+}
+
+/**
+ * The /usage screen (fresh, not a stale status line) far below the recorded week: the free reset was pressed.
+ * From then on readings start over (monotonic) and the free window ends.
+ */
+export function noteFreeReset(screenWeek: number | undefined, now: number, opts: { file?: string; limits?: string } = {}): boolean {
+  const r = readFreeReset(opts.file);
+  if (!r.by || r.usedAt || screenWeek === undefined) return false;
+  const last = readLimitSamples(opts.limits).at(-1);
+  if (!last || typeof last.week !== 'number' || !last.weekResets || Date.parse(last.weekResets) <= now || screenWeek > last.week - 15) return false;
+  writeFreeReset({ ...r, usedAt: new Date(now).toISOString() }, opts.file);
+  return true;
+}
+
+/**
+ * The reminder to press the free reset, once: in the last hour and a quarter before its deadline, or earlier
+ * when a limit is about to block (5-hour or week at 90%). Undefined when there is nothing to say.
+ */
+export function freeResetReminder(now: number, opts: { file?: string; limits?: string } = {}): string | undefined {
+  const r = readFreeReset(opts.file);
+  if (!r.by || r.usedAt) return undefined;
+  const by = Date.parse(r.by);
+  if (now >= by) return undefined;
+  const last = readLimitSamples(opts.limits).at(-1);
+  const live = last && (!last.weekResets || Date.parse(last.weekResets) > now);
+  const blocking = live && ((last.five ?? 0) >= 90 || (last.week ?? 0) >= 90);
+  const due = now >= by - (FREE_RESET_MARGIN_MIN + 30) * 60_000;
+  const since = r.remindedAt ? now - Date.parse(r.remindedAt) : Infinity;
+  if (!(due && since > 2 * 3600_000) && !(blocking && since > 5 * 3600_000)) return undefined;
+  writeFreeReset({ ...r, remindedAt: new Date(now).toISOString() }, opts.file);
+  const when = new Date(by).toLocaleString();
+  return blocking
+    ? `Claude usage: a limit is nearly full (5-hour ${(last!.five ?? 0).toFixed(0)}%, week ${(last!.week ?? 0).toFixed(0)}%). Press Reset for free in Claude Settings > Usage now (it expires ${when}).`
+    : `Claude usage: press Reset for free in Claude Settings > Usage now: it clears this week's use so far and expires ${when}.`;
+}
+
 export const RAMP_SPARE = 15;
 export const RAMP_FIVE_MAX = 50;
 export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string; burn?: number; target?: number };
@@ -542,7 +626,7 @@ export const PREP_SHARE = 0.7;
 
 export function headroom(
   folder: string,
-  opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number; why: string } } = {}
+  opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number; why: string }; freeReset?: FreeReset } = {}
 ): Headroom {
   const now = opts.now ?? Date.now();
   const g = gate(folder, opts);
@@ -551,6 +635,12 @@ export function headroom(
   if (!sample || typeof sample.week !== 'number' || !sample.weekResets) return { level: 'normal', line: 'LEVEL: normal (no recent reading of the account limits)' };
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
   if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
+  const free = freeWindowEnd(sample, now, opts.freeReset);
+  if (free !== undefined) {
+    const five = sample.five ?? 0;
+    const level = sample.week < FREE_WEEK_MAX && five < RAMP_FIVE_MAX ? 'ramp' : 'normal';
+    return { level, line: `LEVEL: ${level} (free until ${new Date(free).toLocaleString()}: the unused free limit reset clears what this week uses before you press it, so it is pressed then; week ${sample.week.toFixed(0)}% (ramp below ${FREE_WEEK_MAX}%), 5-hour ${five.toFixed(0)}%)` };
+  }
   const w = opts.factor ?? workloadFactor(now, opts.workload);
   // The day job's use from now to the reset, day by day (the rest of today, then whole days).
   const resets = Date.parse(sample.weekResets);
@@ -562,7 +652,8 @@ export function headroom(
     const until = Math.min(end.getTime(), resets);
     const part = (until - t) / DAY_MS;
     const weekend = d.getDay() === 0 || d.getDay() === 6;
-    units += part * (weekend ? a.otherWeekend : a.otherWeekday * w.factor);
+    // A promotion's multiplier: the same work costs fewer points.
+    units += (part * (weekend ? a.otherWeekend : a.otherWeekday * w.factor)) / usageMultiplier(t);
     t = until;
   }
   const reserve = units / a.unitsPerPercent;
@@ -579,7 +670,7 @@ export function headroom(
   const level = spare >= RAMP_SPARE && five < RAMP_FIVE_MAX && !fast ? 'ramp' : 'normal';
   const rate = target === undefined ? '' : `; aim ≤ ${(target * SIDE_PRIORITY).toFixed(1)}%/working hour (day job included) over ${hoursLeft.toFixed(0)} h left${burn === undefined ? '' : `, last hour ${burn.toFixed(1)}%${fast ? ' (too fast: normal until it slows)' : ''}`}`;
   const when = new Date(resets).toLocaleString();
-  const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}); 5-hour ${five.toFixed(0)}%${rate}`;
+  const why = `~${spare.toFixed(0)}% of the week (≈ ${fmtUnits(Math.max(0, spare) * a.unitsPerPercent)}) spare until the reset ${when}: ${sample.week.toFixed(0)}% used, ~${reserve.toFixed(0)}% kept for the day job (workload x${w.factor.toFixed(2)}: ${w.why}${usageMultiplier(now) > 1 ? `; usage counts 1/${usageMultiplier(now)} in the promotion` : ''}); 5-hour ${five.toFixed(0)}%${rate}`;
   return { level, spare, reserve, burn, target, line: `LEVEL: ${level} (${why})` };
 }
 
