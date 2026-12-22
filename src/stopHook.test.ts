@@ -23,6 +23,12 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it("a turn the user's own prompt started that ends without a question clears the pending one", () => {
+    expect(run('The re-review is posted on PR #3663 as a comment review.', 'ok', 'Shall I post the re-review?')).toBeUndefined();
+    // A change report turn does not answer it.
+    expect(run('CI is green.', '<task-notification> <summary>Monitor event: "jirallm changes"</summary>', 'Shall I post the re-review?')).toBe('Shall I post the re-review?');
+  });
+
   it('a reply saying the session can be closed marks it finished', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
     const temp = path.join(root, 'temp');

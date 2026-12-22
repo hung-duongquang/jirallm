@@ -244,7 +244,11 @@ function noteQuestion(started = '', pending = []) {
       // Nothing pending.
     }
     const said = String(input.last_assistant_message ?? '');
-    if (!sent && (!NOTHING_FOR_YOU.test(said) || STILL_YOURS.test(said))) return;
+    // A turn the user's own prompt started and that ends on no question: whatever was pending is answered.
+    // A change-report turn ending the same second the user typed "ok" re-wrote its question after the prompt
+    // hook had cleared it, and it stayed after the session acted on the "ok" (2026-12-22, #7f15).
+    const byUser = !!started.trim() && !/^\s*\[|<task-notification>|<summary>Monitor event|\[jirallm delivery|<cross-session-message|\[SYSTEM NOTIFICATION/.test(started);
+    if (!sent && !byUser && (!NOTHING_FOR_YOU.test(said) || STILL_YOURS.test(said))) return;
     try {
       const old = JSON.parse(readFileSync(file, 'utf8'));
       unlinkSync(file);
