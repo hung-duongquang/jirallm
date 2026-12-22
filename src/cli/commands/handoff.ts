@@ -8,7 +8,7 @@
  * and reads HANDOFF.md first; the old one is unpinned, marked done and closed.
  */
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeUri, extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
@@ -26,9 +26,10 @@ export const NOTE_NAME = /^HANDOFF[\w.-]*\.md$/;
 const SESSION_ID = /^[0-9a-f-]{8,}$/i;
 
 /** The new session's first prompt. No ticket keys, no thread text: only where to read on. */
-export function handoffPrompt(oldId: string, note = 'HANDOFF.md'): string {
+export function handoffPrompt(oldId: string, note = 'HANDOFF.md', cold = false): string {
   return [
     `You take over this project from the earlier session #${oldId.slice(0, 4)}, whose conversation had grown too long to carry on cheaply.`,
+    ...(cold ? [`It was closed when jirallm moved it here, so it could not bring ${note} up to date first: where the note looks behind, check the files, logs and sites it names before you act on it.`] : []),
     `Read ${note} in this folder first: the goal, the user's rules and decisions, the state and the next steps are there. Then carry on with its next step, under the same rules.`,
     ...(note === 'HANDOFF.md' ? [] : ['Other HANDOFF*.md files in this folder belong to other projects with sessions of their own: do not read them, take on their work or set up their timers.']),
     `Set up again the timers ${note} lists (CronCreate, /loop): the earlier session deleted its own.`,
@@ -59,6 +60,55 @@ export function moveProjectMarks(oldId: string, newId: string, sessionsDir: stri
   return moved;
 }
 
+/** The context of a transcript's last model call (what resuming it re-reads first), 0 when unknown. */
+export function transcriptContextTokens(file: string, maxBytes = 512 * 1024): number {
+  let text = '';
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const len = Math.min(size, maxBytes);
+      const buf = Buffer.alloc(len);
+      text = buf.subarray(0, readSync(fd, buf, 0, len, size - len)).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return 0;
+  }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]!.includes('"usage"')) continue;
+    try {
+      const e = JSON.parse(lines[i]!) as { type?: string; message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } } };
+      const u = e.type === 'assistant' ? e.message?.usage : undefined;
+      if (u) return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    } catch {
+      // A cut first line.
+    }
+  }
+  return 0;
+}
+
+/**
+ * A closed pinned project too long to resume: the note to hand it off from, else undefined. The bike sale
+ * was resumed at 09:08 with ~200k tokens of context (all re-read once, the cache long gone), only to hand
+ * off two minutes later (2026-12-22); now the new session starts from its note at once.
+ */
+export function coldHandoffNote(id: string, cwd: string, transcript: string, sessionsDir: string): string | undefined {
+  const limit = Number(process.env.JIRALLM_HANDOFF_TOKENS ?? HANDOFF_TOKENS);
+  if (!(limit > 0) || !existsSync(path.join(sessionsDir, `${id}.project`)) || !existsSync(path.join(cwd, '.jirallm-project'))) return undefined;
+  let note = 'HANDOFF.md';
+  try {
+    const saved = readFileSync(path.join(sessionsDir, `${id}.note`), 'utf8').trim();
+    if (NOTE_NAME.test(saved)) note = saved;
+  } catch {
+    // HANDOFF.md
+  }
+  if (!existsSync(path.join(cwd, note))) return undefined;
+  return transcriptContextTokens(transcript) >= limit ? note : undefined;
+}
+
 /** The transcript of a session, for its title. */
 function transcriptOf(id: string): string {
   const root = path.join(os.homedir(), '.claude', 'projects');
@@ -73,7 +123,7 @@ function transcriptOf(id: string): string {
   return '';
 }
 
-export type HandoffOptions = { cwd: string; note?: string; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string };
+export type HandoffOptions = { cwd: string; note?: string; /** The old session is not running: no note update was asked, nothing to close. */ cold?: boolean; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string };
 
 /** Starts the new session and closes the old one; returns what it did. */
 export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<string> {
@@ -90,10 +140,11 @@ export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<s
   const name = `${base} · #${newId.slice(0, 4)}`;
   const moved = moveProjectMarks(oldId, newId, sessionsDir);
   writeFileSync(path.join(sessionsDir, `${newId}.title`), name);
-  const token = savePrompt(handoffPrompt(oldId, note), newPromptsDir(sessionsDir), { sessionId: newId, name });
+  const token = savePrompt(handoffPrompt(oldId, note, opts.cold), newPromptsDir(sessionsDir), { sessionId: newId, name });
   const open = opts.open ?? openUri;
   if (opts.open || (extensionAvailable() && !installExtension())) open(newSessionUri(token, cwd));
   else openJirallmWindow(['new', '--start', token], cwd, 'claude');
+  if (opts.cold) return `#${oldId.slice(0, 4)} (closed, too long to resume) handed off to #${newId.slice(0, 4)} "${name}" (moved: ${moved.join(', ') || 'nothing'})`;
   // The old session is still ending its turn: /exit once it is idle.
   await new Promise((r) => setTimeout(r, opts.closeAfterMs ?? 20_000));
   if (opts.open || extensionAvailable()) open(closeUri(oldId, { handoff: true }));

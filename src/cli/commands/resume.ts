@@ -427,6 +427,15 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   // The folder it ran in (Claude Code finds the transcript by it), if that still exists.
   const saved = read(path.join(sessionsDir, `${id}.open`));
   const cwd = saved && existsSync(saved) ? saved : process.cwd();
+  // A pinned project too long to resume goes to a fresh session that reads its note instead.
+  if (pinned(id)) {
+    const { coldHandoffNote, runHandoff } = await import('./handoff.js');
+    const note = coldHandoffNote(id, cwd, transcriptOf(sessionsDir, id, cwd), sessionsDir);
+    if (note) {
+      console.log(await runHandoff(id, { cwd, note, cold: true, sessionsDir }));
+      return;
+    }
+  }
   // Running from now on, for Resume all and the folder-open tasks, before claude's monitor is up.
   const resuming = path.join(sessionsDir, `${id}.resuming`);
   try {

@@ -61,3 +61,26 @@ describe('jirallm handoff', () => {
     expect(takeArgs(savePrompt('hi', dir, { model: 'x; rm -rf' }), dir)).toEqual({});
   });
 });
+
+describe('cold handoff', () => {
+  it('hands a closed pinned project past the size to a fresh session from its own note', async () => {
+    const { coldHandoffNote, handoffPrompt } = await import('./handoff.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = (await import('node:path')).default;
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jl-cold-s-'));
+    const cwd = mkdtempSync(path.join(tmpdir(), 'jl-cold-'));
+    const t = path.join(cwd, 't.jsonl');
+    const usage = (n: number) => JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: n, cache_creation_input_tokens: 0 } } });
+    writeFileSync(path.join(cwd, '.jirallm-project'), 'x');
+    writeFileSync(path.join(cwd, 'HANDOFF-bike.md'), 'note');
+    writeFileSync(path.join(sessions, 'b089.note'), 'HANDOFF-bike.md');
+    writeFileSync(t, [usage(1000), usage(190_000)].join('\n'));
+    expect(coldHandoffNote('b089', cwd, t, sessions)).toBeUndefined(); // not pinned
+    writeFileSync(path.join(sessions, 'b089.project'), '');
+    expect(coldHandoffNote('b089', cwd, t, sessions)).toBe('HANDOFF-bike.md');
+    writeFileSync(t, usage(40_000));
+    expect(coldHandoffNote('b089', cwd, t, sessions)).toBeUndefined(); // small enough to resume
+    expect(handoffPrompt('b0891dca', 'HANDOFF-bike.md', true)).toMatch(/could not bring HANDOFF-bike\.md up to date first/);
+  });
+});
