@@ -411,7 +411,7 @@ export class SlackClient {
     const flat = (r: Rich[] = []): string => r.map((e) => (e.text ?? '') + flat(e.elements)).join('');
     const { saved_items: items = [] } = await this.call<{
       saved_items?: { item_id: string; item_type: string; date_created?: number; date_completed?: number; description?: Rich[] }[];
-    }>('saved.list', { limit: '100' });
+    }>('saved.list', { limit: '50' });
     return items
       .filter((i) => i.item_type === 'reminder' && !i.date_completed)
       .map((i) => ({ id: i.item_id, created: i.date_created ?? 0, text: flat(i.description) }));
