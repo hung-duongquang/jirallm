@@ -1393,6 +1393,13 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
           const client = new SlackClient(await loadSlackAuth());
           // A :no_bell: reaction of the user's in Slack on a message that tags them: Dismiss, before any session takes it on.
           if (!opts.dryRun) {
+            // Phone reminders of questions no longer open (a missed `asks --done`) leave Slack's To-do list.
+            try {
+              const swept = await (await import('./notify.js')).sweepPhone(client);
+              if (swept.length && !opts.quiet) console.log(`${stamp} completed ${swept.length} stale phone reminder(s) in Slack's To-do list`);
+            } catch {
+              // Next round.
+            }
             const waved = await reactionDismissals(outputDir, client);
             if (waved.length && !opts.quiet) console.log(`${stamp} dismissed by a :no_bell: reaction: ${waved.join(', ')}`);
           }

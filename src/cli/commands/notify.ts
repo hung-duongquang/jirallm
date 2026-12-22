@@ -2,7 +2,7 @@
 // shows it like a Slack mention. Claude's own PushNotification reaches the phone (Remote Control);
 // the agent guide has a session send both, once when it picks the request up and once when it is done.
 // With --session, the toast's "Go to session" brings that session's VS Code terminal to the front.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, focusUri, installExtension } from '../../lib/vscodeExtension.js';
@@ -11,10 +11,12 @@ import { hasSlackToken, loadSlackAuth, SlackClient } from '../../lib/slack.js';
 
 /** Where the phone alert sends the user: the Claude app lists the Remote Control sessions there. */
 export const CLAUDE_SESSIONS_URL = 'https://claude.ai/code';
+/** The last line of every phone reminder: how the To-do sweep knows jirallm's own items. */
+export const PHONE_LINE = `Answer in the Claude app: ${CLAUDE_SESSIONS_URL}`;
 
 /** The Slackbot reminder text for --phone: the notice and where to answer. */
 export function phoneText(text: string, url?: string): string {
-  return `${text.replace(/\s+/g, ' ').trim()}\n${url ? `${url}\n` : ''}Answer in the Claude app: ${CLAUDE_SESSIONS_URL}`;
+  return `${text.replace(/\s+/g, ' ').trim()}\n${url ? `${url}\n` : ''}${PHONE_LINE}`;
 }
 
 export type PhoneClient = Pick<SlackClient, 'remindSelf' | 'completeLater'>;
@@ -70,6 +72,35 @@ export async function remindPhone(
   } catch (err) {
     return `Phone: not sent (${err instanceof Error ? err.message : String(err)}).`;
   }
+}
+
+/**
+ * The safety net for phone reminders: jirallm's items in Slack's To-do list (they end with the Claude app
+ * line) that no open question holds any more are completed. The prompt hook's `asks --done` runs detached
+ * and can fail unseen: #4e37's question was answered at 09:20 and its To-do stayed (2026-12-22). Items a
+ * few minutes old are left alone: their ids reach the question's file only after the reminder fires.
+ */
+export async function sweepPhone(
+  client: { openLaterReminders(): Promise<{ id: string; created: number; text: string }[]>; completeLater(id: string): Promise<void> },
+  sessionsDir = SESSIONS_DIR,
+  now = Date.now()
+): Promise<string[]> {
+  const held = new Set<string>();
+  try {
+    for (const f of readdirSync(sessionsDir)) {
+      if (!f.endsWith('.asks')) continue;
+      for (const p of readAsks(path.join(sessionsDir, f))?.phone ?? []) held.add(p);
+    }
+  } catch {
+    return [];
+  }
+  const done: string[] = [];
+  for (const item of await client.openLaterReminders()) {
+    if (!item.text.includes(PHONE_LINE) || held.has(item.id) || now / 1000 - item.created < 180) continue;
+    await client.completeLater(item.id).catch(() => {});
+    done.push(item.id);
+  }
+  return done;
 }
 
 /** `jirallm asks --done <item ids>`: the hooks' way to complete phone reminders of answered questions. */

@@ -405,6 +405,18 @@ export class SlackClient {
       .map((item) => item.item_id);
   }
 
+/** Open reminder items in Slack's "Later" (To-do) list, with their text. */
+  async openLaterReminders(): Promise<{ id: string; created: number; text: string }[]> {
+    type Rich = { text?: string; elements?: Rich[] };
+    const flat = (r: Rich[] = []): string => r.map((e) => (e.text ?? '') + flat(e.elements)).join('');
+    const { saved_items: items = [] } = await this.call<{
+      saved_items?: { item_id: string; item_type: string; date_created?: number; date_completed?: number; description?: Rich[] }[];
+    }>('saved.list', { limit: '100' });
+    return items
+      .filter((i) => i.item_type === 'reminder' && !i.date_completed)
+      .map((i) => ({ id: i.item_id, created: i.date_created ?? 0, text: flat(i.description) }));
+  }
+
   /** Marks a reminder's item in Slack's "Later" list complete, like its Mark as complete button. */
   async completeLater(itemId: string): Promise<void> {
     await this.call('saved.update', { item_id: itemId, item_type: 'reminder', mark: 'completed' });

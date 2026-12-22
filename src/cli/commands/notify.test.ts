@@ -81,3 +81,23 @@ describe('remindPhone', () => {
     expect(c.completeLater.mock.calls).toEqual([['Sa1']]);
   });
 });
+
+describe('sweepPhone', () => {
+  it("completes jirallm's To-do items no open question holds, leaves the rest", async () => {
+    const { sweepPhone, phoneText } = await import('./notify.js');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'sweep-'));
+    writeFileSync(path.join(dir, 'a.asks'), JSON.stringify({ at: 'T', text: 'q?', phone: ['Held'] }));
+    const now = 1_797_906_000_000;
+    const old = now / 1000 - 600;
+    const items = [
+      { id: 'Stale', created: old, text: phoneText('❓ #4e37 Review prep: asks Shall I post?') },
+      { id: 'Held', created: old, text: phoneText('❓ #a: asks q?') },
+      { id: 'Fresh', created: now / 1000 - 30, text: phoneText('❓ #b: asks r?') },
+      { id: 'Mine', created: old, text: 'buy milk' },
+    ];
+    const done: string[] = [];
+    const out = await sweepPhone({ openLaterReminders: async () => items, completeLater: async (id) => void done.push(id) }, dir, now);
+    expect(out).toEqual(['Stale']);
+    expect(done).toEqual(['Stale']);
+  });
+});
