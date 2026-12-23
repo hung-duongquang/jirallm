@@ -20,7 +20,17 @@ export type Verdict = { kind: 'chat' | 'ticket' | 'request'; key?: string; summa
 // No ticket keys of the user's sessions in this prompt: jirallm's prompt hook moves a ticket named in a
 // prompt to that session (2026-12-09 a triage listing them all took every running session's tickets).
 // The hooks are off for this run as well (JIRALLM_HEADLESS); jirallm checks the owners itself.
-export function triagePrompt(threadFile: string, images: string[]): string {
+export function triagePrompt(threadFile: string, images: string[], team = false): string {
+  if (team)
+    return [
+      `A message in a Slack channel I am in was posted to the whole channel (nobody tagged me), exported at ${threadFile}${images.length ? `, with images ${images.join(', ')}` : ''}.`,
+      'Read the thread and every image (the Read tool shows images). Do nothing else: no other tool, no writes.',
+      'Decide whether its first message asks something of each member, me included:',
+      '- "request": it plainly asks every reader to do something (try a tool and give feedback, fill in a form or survey, vote, sign up, review something by a date), and my own replies in the thread do not show it done;',
+      '- "chat": anything else: an announcement or FYI, a question that one person answering settles, an ask aimed at a role or person I am not, a social event, or something already handled in the replies.',
+      'When unsure, answer "chat": I only want sessions for asks that are clearly mine too.',
+      'Answer with one line of JSON only, no prose: {"kind":"chat|request","summary":"what is asked, max 15 words"}',
+    ].join('\n');
   return [
     `A teammate tagged me in a Slack thread, exported at ${threadFile}${images.length ? `, with images ${images.join(', ')}` : ''}.`,
     'Read the thread and every image (the Read tool shows images). Do nothing else: no other tool, no writes.',
@@ -142,7 +152,8 @@ export async function runSlackTriage(
   const threadFile = path.join(folder, 'thread.md');
   if (!existsSync(threadFile)) throw new Error(`No exported thread at ${threadFile}.`);
   const images = readdirSync(folder).filter((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)).map((f) => path.join(folder, f));
-  const prompt = triagePrompt(threadFile, images);
+  const team = !!readTags(outputDir).tags.find((t) => t.dir === dir)?.team;
+  const prompt = triagePrompt(threadFile, images, team);
   // The prompt goes in on stdin (`claude -p` reads it there): no shell, so no quoting of its quotes and newlines.
   const out = await new Promise<string>((resolve) => {
     const child = execFile(
@@ -153,7 +164,8 @@ export async function runSlackTriage(
     );
     child.stdin?.end(prompt);
   });
-  const verdict = parseVerdict(out) ?? { kind: 'request' as const, summary: 'could not read it automatically: have a look' };
+  // A team ask nobody could read stays an FYI (no session); a tag does not.
+  const verdict = parseVerdict(out) ?? (team ? { kind: 'chat' as const, summary: 'a channel-wide message the triage could not read' } : { kind: 'request' as const, summary: 'could not read it automatically: have a look' });
   // Dismissed while the headless Claude read it.
   if (await dismissed(outputDir, dir, opts.client)) {
     console.log(`${dir}: dismissed by the user, left alone`);

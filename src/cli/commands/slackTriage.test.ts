@@ -139,3 +139,19 @@ describe('dismissing from Slack with a :no_bell: reaction', () => {
     expect(readTags(out).tags.find((t) => t.dir === dirs[0])?.muted).toBe(true);
   });
 });
+
+describe('team asks', () => {
+  it('needs both a group address and an ask', async () => {
+    const { looksLikeTeamAsk } = await import('./slackTags.js');
+    expect(looksLikeTeamAsk('Hey you guys, the first version of the ai toolkit is here. If you want to try it out and provide me feedback, most welcome.')).toBe(true);
+    expect(looksLikeTeamAsk('Hi all, the release went out tonight.')).toBe(false);
+    expect(looksLikeTeamAsk('Can you check the build?')).toBe(false);
+  });
+
+  it('triages a channel-wide message strictly, chat when unsure', async () => {
+    const { triagePrompt } = await import('./slackTriage.js');
+    const p = triagePrompt('t.md', [], true);
+    expect(p).toMatch(/When unsure, answer "chat"/);
+    expect(p).not.toMatch(/^A teammate tagged me/);
+  });
+});

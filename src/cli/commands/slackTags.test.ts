@@ -40,7 +40,7 @@ describe('slackTagChanges', () => {
       hit(at('2026-11-19T20:00:00Z'), `<@${ME}> too old for the first look (2 h)`),
     ]);
     const changes = await s.run();
-    expect(s.queries).toEqual([`<@${ME}> after:2026-11-19`]);
+    expect(s.queries[0]).toBe(`<@${ME}> after:2026-11-19`); // then the team-ask searches
     expect(changes.map((c) => c.line)).toEqual([
       `slack/c1-${t1.replace('.', '')}: trung tagged you in #zd-dev: "@… Check cái nay tren PRD"`,
       `slack/c1-${t2.replace('.', '')}: trung tagged you in a group DM: "check comments 2 PRs nha @…"`,
@@ -50,7 +50,7 @@ describe('slackTagChanges', () => {
 
     // Next round: nothing new, and "me" is remembered (no auth.test).
     expect(await s.run()).toEqual([]);
-    expect(s.calls).toEqual(['auth.test']);
+    expect(s.calls[0]).toBe('auth.test');
   });
 
   it('leaves a thread a running session follows to that session, but still shows the tag as theirs (not logged again)', async () => {
