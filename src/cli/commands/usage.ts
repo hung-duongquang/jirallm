@@ -641,9 +641,12 @@ export function dayJobReserve(a: AutoCaps, now: number, resets: number, factor: 
  * is the account's, so the side project and review prep share it (spare-usage-even-split), and it ends by
  * itself at the weekly reset or when the free reset is used. The day job keeps its expected use plus a margin.
  */
-/** Points kept free below what the day job is expected to need, and the stop line's ceiling. */
-export const OVERDRIVE_MARGIN = 3;
-export const OVERDRIVE_WEEK_MAX = 97;
+/**
+ * One point kept free for the agents still running when the line is reached, and the stop line's ceiling
+ * (user, 2026-12-23: "no need to keep 4% if overdrive"; it was 3 points plus a cap at 97).
+ */
+export const OVERDRIVE_MARGIN = 1;
+export const OVERDRIVE_WEEK_MAX = 99;
 /** Above this share of the CPU in use, no more agents. */
 export const BUSY_CPU = 0.85;
 

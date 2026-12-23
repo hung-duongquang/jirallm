@@ -193,19 +193,19 @@ describe('account limits', () => {
     // The week 93%, past the normal pace with the reset 8 h off: hold.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('hold');
-    // The user switches overdrive on: stop line 97 (no day job in these logs), 4 points in 8 h.
+    // The user switches overdrive on: stop line 99 (no day job in these logs), 6 points in 8 h.
     expect(setOverdrive(true, { now: NOW, file: l.file, limits })?.until).toBe(resets);
     const r = headroom(l.folder, o);
     expect(r.level).toBe('overdrive');
     expect(r.line).toMatch(/counts as ramp/);
-    expect(r.line).toMatch(/~4\.0% .* in 8\.0 h: need 0\.5%\/h/);
-    expect(r.line).toMatch(/stop line 97%/);
+    expect(r.line).toMatch(/~6\.0% .* in 8\.0 h: need 0\.8%\/h/);
+    expect(r.line).toMatch(/stop line 99%/);
     expect(gate(l.folder, o).over).toBe(false);
     // Near the 5-hour limit: back to the gate's hold.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93, 75)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('hold');
     // At the stop line: hold.
-    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 98)].join('\n') + '\n');
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 99.5)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('hold');
     // A free reset used after it was switched on ends it, and so does the reset.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
