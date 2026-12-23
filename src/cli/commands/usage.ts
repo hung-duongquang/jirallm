@@ -513,8 +513,10 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
     const r = usageReport(folder, { now, root: opts.root });
     if (!sample && day !== undefined && r.today > day) over.push(`today ${fmtUnits(r.today)} > day cap ${fmtUnits(day)}`);
     if (!sample && week !== undefined && r.week > week) over.push(`7 days ${fmtUnits(r.week)} > week cap ${fmtUnits(week)}`);
-    const of = (u: number, c?: number) => (c === undefined ? fmtUnits(u) : `${fmtUnits(u)}/${fmtUnits(c)}`);
-    parts.push(`today ${of(r.today, day)}, 7 days ${of(r.week, week)}`);
+    // With a fresh limits sample the unit caps decide nothing: printed as "125M/126M" they read as a cap about to
+    // stop the work, and the side project said "the 7-day total is almost at its cap" at 61% of the week (2026-12-23).
+    const of = (u: number, c?: number) => (c === undefined || sample ? fmtUnits(u) : `${fmtUnits(u)}/${fmtUnits(c)}`);
+    parts.push(`today ${of(r.today, day)}, 7 days ${of(r.week, week)}${sample ? ' (token counts only: the account limits below decide)' : ''}`);
   }
   if (sample) {
     const p = paceCheck(sample, now);
