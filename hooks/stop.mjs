@@ -121,13 +121,15 @@ export function questionOf(reply) {
     // A one-word quote ("go", "yes") is the word to answer with, not quoted speech: it stays.
     .replace(/```[\s\S]*?```|`[^`]*`|\*"[^"\n]*"\*|"[^"\n]*\s[^"\n]*"|“[^”\n]*\s[^”\n]*”/g, ' ')
     .replace(/\s+/g, ' ');
+  // A dot inside a word (Next.js, v1.2, e.g.) does not end the sentence: "Have you built … Next.js App
+  // Router?" reached the phone as "js App Router?" (2026-12-23).
   // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
   // one to the user (2026-12-11, a false alarm in the ZOD-4455 session).
   // A reply that starts background work and says it will report back is not waiting on the user: its
   // question marks name what the work looks into ("- **Upwork:** do the prices … match the market?",
   // 2026-12-22, the side-income ramp cycle); only an explicit ask below still counts.
   const background = BACKGROUND.test(text);
-  const asked = background ? [] : tail.match(/[^.!?\n]*\?/g)?.filter((q) => !REPORTED.test(q));
+  const asked = background ? [] : tail.match(/(?:[^.!?\n]|[.!](?=\S))*\?/g)?.filter((q) => !REPORTED.test(q));
   if (asked?.length) return asked.at(-1).trim();
   const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go|(?:waiting|wait) for you to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge)|(?:you still need|it's up to you|only you can) to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge))\b[^.!\n]*/i.exec(tail);
   if (waits) return waits[0].trim();

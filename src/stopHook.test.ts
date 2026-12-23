@@ -23,6 +23,10 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('keeps a question whole across a dot inside a word', () => {
+    expect(run('No Next.js on your CV.\n\nHave you built a real project with the Next.js App Router?', 'go')).toBe('Have you built a real project with the Next.js App Router?');
+  });
+
   it('background research that will report back is not a question, an explicit ask still is', () => {
     const reply = 'Two research checks are running in the background, both read-only:\n\n- **Fiverr:** can a seller in Vietnam get paid out?\n- **Upwork:** do the prices in the three small listing drafts match the market?\n\nI\'ll report when they\'re done.';
     expect(run(reply, 'Read the ramp-cycle skill and follow it.')).toBeUndefined();

@@ -4,7 +4,8 @@
  * tell from anything they saw whether the request was being worked on, or where. The answer names each
  * session by the title on its terminal tab, says whether it runs, its verdict and its last words.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
+import { isRunning } from './resume.js';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, focusUri, installExtension, openUri } from '../../lib/vscodeExtension.js';
@@ -131,7 +132,40 @@ export function asksText(sessions: SessionOverview[]): string {
 }
 
 export function runAsks(opts: { outputDir?: string }): void {
-  console.log(asksText(claudeSessions(path.resolve(opts.outputDir ?? 'jira-export'))));
+  console.log(asksText([...claudeSessions(path.resolve(opts.outputDir ?? 'jira-export')), ...otherFolderAsks()]));
+}
+
+/**
+ * Running sessions in other folders (a pinned side project) with a question open: the phone reminder
+ * named #61eb's question, `jirallm asks` said nobody waited (2026-12-23), as it listed this workspace only.
+ */
+export function otherFolderAsks(sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), skip = new Set<string>()): SessionOverview[] {
+  const out: SessionOverview[] = [];
+  let files: string[] = [];
+  try {
+    files = readdirSync(sessionsDir).filter((f) => f.endsWith('.asks'));
+  } catch {
+    return out;
+  }
+  for (const f of files) {
+    const id = f.slice(0, -'.asks'.length);
+    if (skip.has(id) || !isRunning(id, sessionsDir)) continue;
+    const cwd = sessionCwd(id, sessionsDir);
+    if (cwd && existsSync(path.join(cwd, 'jira-export'))) continue; // a workspace session: claudeSessions has it
+    try {
+      const asks = JSON.parse(readFileSync(path.join(sessionsDir, f), 'utf8')) as { at: string; text: string };
+      let title = '';
+      try {
+        title = readFileSync(path.join(sessionsDir, `${id}.title`), 'utf8').trim();
+      } catch {
+        // Untitled.
+      }
+      out.push({ id, title, running: true, asks } as unknown as SessionOverview);
+    } catch {
+      // Unreadable.
+    }
+  }
+  return out;
 }
 
 /**
