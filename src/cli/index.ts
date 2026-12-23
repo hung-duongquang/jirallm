@@ -689,7 +689,16 @@ program
   .option('--budget-week <cap>', 'Token cap per rolling 7 days, like --budget-day')
   .option('--budget <auto>', 'Short for --budget-day auto --budget-week auto --budget-pace on: the account\'s limits decide, and caps from the history stand in when no recent reading exists')
   .option('--budget-pace <on|off>', 'Also hold the project while the account\'s weekly limit is used ahead of an even pace (90% of it plus 5 points) or the 5-hour window is at 70%; the status line records the limits')
-  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string; budget?: string }) => {
+  .option('--overdrive <until-reset|off>', 'The user\'s switch (never a session\'s own): until this week\'s reset, `usage --gate` says LEVEL: overdrive and paces the pinned projects and review prep to use up the spare part of the week, past the normal pace but keeping what the day job is expected to need; it ends at the reset or when the free reset is used')
+  .action(async (session: string | undefined, opts: { off?: boolean; everyStop?: boolean; folder?: string; workspace?: string; budgetDay?: string; budgetWeek?: string; budgetPace?: string; budget?: string; overdrive?: string }) => {
+    if (opts.overdrive !== undefined) {
+      const { setOverdrive, accountHeadroom } = await import('./commands/usage.js');
+      const off = /^(off|no|false|0)$/i.test(opts.overdrive);
+      if (!off && !/^(until-reset|on)$/i.test(opts.overdrive)) throw new Error('--overdrive takes until-reset or off');
+      const o = setOverdrive(!off);
+      console.log(o ? `Overdrive on until the weekly reset ${new Date(o.until).toLocaleString()}. ${accountHeadroom().line}` : 'Overdrive off.');
+      return;
+    }
     if (opts.budget !== undefined) {
       if (!/^auto$/i.test(opts.budget)) throw new Error('--budget takes "auto" (or set --budget-day/--budget-week yourself)');
       opts.budgetDay ??= 'auto';

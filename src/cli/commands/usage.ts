@@ -19,7 +19,9 @@ const DAY_MS = 24 * 3600_000;
 
 /** day/week: units, "n%" or "auto" (worked out each day from the history, see autoCaps); pace: hold the project while the account's weekly limit is used ahead of its pace. */
 export type Cap = { day?: string; week?: string; pace?: boolean; folder?: string };
-export type Budgets = { caps: Record<string, Cap>; unitsPerPercent?: number; calibratedAt?: string };
+/** Overdrive (2026-12-23): the user's switch to use up the week's spare part before the reset (`pin --overdrive until-reset`). */
+export type Overdrive = { until: string; setAt: string };
+export type Budgets = { caps: Record<string, Cap>; unitsPerPercent?: number; calibratedAt?: string; overdrive?: Overdrive };
 
 export const budgetsFile = () => path.join(os.homedir(), '.config', 'jirallm', 'budgets.json');
 export const claudeProjectsDir = () => path.join(os.homedir(), '.claude', 'projects');
@@ -381,13 +383,15 @@ export function paceAllowance(s: LimitSample, now = Date.now()): number | undefi
 }
 
 /** Why the account's limits hold a side project now ('' = go ahead), and one line on where they stand. */
-export function paceCheck(s: LimitSample, now = Date.now()): { over: string; line: string } {
-  const allowed = paceAllowance(s, now);
+export function paceCheck(s: LimitSample, now = Date.now(), overdriveStop?: number): { over: string; line: string } {
+  const pace = paceAllowance(s, now);
+  // In the user's overdrive the stop line replaces the pace: it may lie past it (see overdriveStop).
+  const allowed = overdriveStop ?? pace;
   const over: string[] = [];
-  if (typeof s.week === 'number' && allowed !== undefined && s.week > allowed) over.push(`week ${s.week.toFixed(0)}% used > ${allowed.toFixed(0)}% pace`);
+  if (typeof s.week === 'number' && allowed !== undefined && s.week > allowed) over.push(`week ${s.week.toFixed(0)}% used > ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : 'overdrive stop line'}`);
   if (typeof s.five === 'number' && s.five >= FIVE_HOUR_MAX) over.push(`5-hour window ${s.five.toFixed(0)}% ≥ ${FIVE_HOUR_MAX}%`);
   const resets = s.weekResets ? `, resets ${new Date(s.weekResets).toLocaleString()}` : '';
-  const line = `week ${typeof s.week === 'number' ? `${s.week.toFixed(0)}%` : '?'}${allowed !== undefined ? ` of ${allowed.toFixed(0)}% pace` : ''}${resets}; 5-hour ${typeof s.five === 'number' ? `${s.five.toFixed(0)}%` : '?'}`;
+  const line = `week ${typeof s.week === 'number' ? `${s.week.toFixed(0)}%` : '?'}${allowed !== undefined ? ` of ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : `overdrive stop line (pace ${pace?.toFixed(0) ?? '?'}%)`}` : ''}${resets}; 5-hour ${typeof s.five === 'number' ? `${s.five.toFixed(0)}%` : '?'}`;
   return { over: over.join('; '), line };
 }
 
@@ -487,7 +491,7 @@ export const autoLine = (a: AutoCaps) =>
 export type Gate = { over: boolean; capped: boolean; line: string };
 
 /** Whether `folder` is over its caps (units, and with pace on the account's limits); one line saying so. */
-export function gate(folder: string, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string } = {}): Gate {
+export function gate(folder: string, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number }; freeReset?: FreeReset } = {}): Gate {
   const now = opts.now ?? Date.now();
   const b = readBudgets(opts.file);
   const cap = b.caps[folderKey(folder)];
@@ -519,7 +523,7 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
     parts.push(`today ${of(r.today, day)}, 7 days ${of(r.week, week)}${sample ? ' (token counts only: the account limits below decide)' : ''}`);
   }
   if (sample) {
-    const p = paceCheck(sample, now);
+    const p = paceCheck(sample, now, overdriveStopFor(folder, now, sample, opts));
     if (p.over) over.push(p.over);
     parts.push(`limits: ${p.line}`);
   }
@@ -614,9 +618,132 @@ export function freeResetReminder(now: number, opts: { file?: string; limits?: s
     : `Claude usage: press Reset for free in Claude Settings > Usage now: it clears this week's use so far and expires ${when}.`;
 }
 
+/** The % of the week the day job is expected to use from now to the reset, day by day (the rest of today, then whole days). */
+export function dayJobReserve(a: AutoCaps, now: number, resets: number, factor: number): number {
+  let units = 0;
+  for (let t = now; t < resets; ) {
+    const d = new Date(t);
+    const end = new Date(d);
+    end.setHours(24, 0, 0, 0);
+    const until = Math.min(end.getTime(), resets);
+    const part = (until - t) / DAY_MS;
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    // A promotion's multiplier: the same work costs fewer points.
+    units += (part * (weekend ? a.otherWeekend : a.otherWeekday * factor)) / usageMultiplier(t);
+    t = until;
+  }
+  return units / a.unitsPerPercent;
+}
+
+/*
+ * Overdrive (2026-12-23, asked for by the user through the side project: week 83%, ~6% spare, 8 h to the
+ * reset, and the gate said normal). Only the user switches it on (`jirallm pin --overdrive until-reset`); it
+ * is the account's, so the side project and review prep share it (spare-usage-even-split), and it ends by
+ * itself at the weekly reset or when the free reset is used. The day job keeps its expected use plus a margin.
+ */
+/** Points kept free below what the day job is expected to need, and the stop line's ceiling. */
+export const OVERDRIVE_MARGIN = 3;
+export const OVERDRIVE_WEEK_MAX = 97;
+/** Above this share of the CPU in use, no more agents. */
+export const BUSY_CPU = 0.85;
+
+/** Switches overdrive on until this week's reset, or off. */
+export function setOverdrive(on: boolean, opts: { now?: number; file?: string; limits?: string } = {}): Overdrive | undefined {
+  const now = opts.now ?? Date.now();
+  const b = readBudgets(opts.file);
+  if (!on) {
+    delete b.overdrive;
+    writeBudgets(b, opts.file);
+    return undefined;
+  }
+  const s = freshSample(now, opts.limits);
+  if (!s?.weekResets) throw new Error('Overdrive needs a fresh reading of the account limits: an open Claude Code session with `jirallm status-line` records them');
+  b.overdrive = { until: new Date(s.weekResets).toISOString(), setAt: new Date(now).toISOString() };
+  writeBudgets(b, opts.file);
+  return b.overdrive;
+}
+
+/** The overdrive in force now: before its reset, in the same week window, and no free reset used since it was switched on. */
+export function activeOverdrive(now: number, b: Budgets, sample?: LimitSample, freeReset?: FreeReset): Overdrive | undefined {
+  const o = b.overdrive;
+  if (!o) return undefined;
+  const until = Date.parse(o.until);
+  if (!(now < until)) return undefined;
+  if (sample?.weekResets && Math.abs(Date.parse(sample.weekResets) - until) > 3600_000) return undefined;
+  const used = (freeReset ?? readFreeReset()).usedAt;
+  if (used && Date.parse(used) > Date.parse(o.setAt)) return undefined;
+  return o;
+}
+
+/** The week % overdrive stops at: what the day job still needs stays free. */
+export const overdriveStop = (reserve: number) => Math.min(OVERDRIVE_WEEK_MAX, 100 - reserve - OVERDRIVE_MARGIN);
+
+/** The stop line for the gate when overdrive is on (undefined: the normal pace applies). */
+function overdriveStopFor(folder: string, now: number, sample: LimitSample, opts: { root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number }; freeReset?: FreeReset }): number | undefined {
+  if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset)) return undefined;
+  const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
+  const reserve = a ? dayJobReserve(a, now, Date.parse(sample.weekResets), (opts.factor ?? workloadFactor(now, opts.workload)).factor) : 0;
+  return overdriveStop(reserve);
+}
+
+/** The share of the CPU in use over `ms` (0..1); undefined when it cannot be read. Blocks for `ms`. */
+export function cpuBusy(ms = 400): number | undefined {
+  const total = () => os.cpus().reduce((t, c) => {
+    const x = c.times;
+    t.idle += x.idle;
+    t.all += x.user + x.nice + x.sys + x.irq + x.idle;
+    return t;
+  }, { idle: 0, all: 0 });
+  try {
+    const a = total();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    const b = total();
+    const all = b.all - a.all;
+    return all > 0 ? 1 - (b.idle - a.idle) / all : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How many agents to run, against the ones running now: more when behind the pace, fewer when ahead or the computer is busy. */
+export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined): string {
+  const busy = cpu !== undefined && cpu >= BUSY_CPU ? `computer busy (CPU ${(cpu * 100).toFixed(0)}%)` : '';
+  if (burn === undefined) return busy ? `${busy}: no more agents` : 'no last-hour reading yet: start 3 agents side by side';
+  if (need <= 0) return 'nothing left to use: finish what runs';
+  const ratio = burn > 0 ? need / burn : 3;
+  if (ratio > 1.2) {
+    const x = Math.min(3, Math.round(ratio * 2) / 2);
+    return busy ? `behind the pace, but ${busy}: no more agents, let them finish` : `behind the pace: about ${x}x the agents running now (e.g. 2 → ${Math.max(3, Math.round(2 * x))})`;
+  }
+  if (ratio < 0.8) return `ahead of the pace: fewer agents (about ${Math.max(0.5, Math.round(ratio * 2) / 2)}x)`;
+  return busy ? `on pace, ${busy}: keep the agents, add none` : 'on pace: keep the agents running now';
+}
+
+function overdriveHeadroom(sample: LimitSample, a: AutoCaps, reserve: number, now: number, samples: LimitSample[], cpu?: number): Headroom {
+  const resets = Date.parse(sample.weekResets!);
+  const stop = overdriveStop(reserve);
+  const spare = stop - sample.week!;
+  const hours = Math.max(0.25, (resets - now) / 3600_000);
+  const need = Math.max(0, spare) / hours;
+  const burn = burnRate(samples, sample, now);
+  const five = sample.five ?? 0;
+  const pace = paceAllowance(sample, now);
+  const level = spare > 0 && five < FIVE_HOUR_MAX ? 'overdrive' : 'normal';
+  const u = (pct: number) => fmtUnits(Math.max(0, pct) * a.unitsPerPercent);
+  const why = [
+    `counts as ramp; switched on by the user until the reset ${new Date(resets).toLocaleString()}`,
+    `~${spare.toFixed(1)}% (≈ ${u(spare)} units) to use in ${hours.toFixed(1)} h: need ${need.toFixed(1)}%/h (≈ ${u(need)}/h)`,
+    `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h (≈ ${u(burn)}/h)`}`,
+    `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
+    `5-hour ${five.toFixed(0)}% (normal from ${FIVE_HOUR_MAX}%)`,
+    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu)}`,
+  ];
+  return { level, spare, reserve, burn, target: need, line: `LEVEL: ${level} (${why.join('; ')})` };
+}
+
 export const RAMP_SPARE = 15;
 export const RAMP_FIVE_MAX = 50;
-export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string; burn?: number; target?: number };
+export type Headroom = { level: 'overdrive' | 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string; burn?: number; target?: number };
 
 /**
  * The side project and spare-room review prep share the spare part evenly (user, 2026-12-23: "in the long
@@ -628,7 +755,7 @@ export const PREP_SHARE = 1;
 
 export function headroom(
   folder: string,
-  opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number; why: string }; freeReset?: FreeReset } = {}
+  opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number; why: string }; freeReset?: FreeReset; cpu?: number } = {}
 ): Headroom {
   const now = opts.now ?? Date.now();
   const g = gate(folder, opts);
@@ -637,28 +764,17 @@ export function headroom(
   if (!sample || typeof sample.week !== 'number' || !sample.weekResets) return { level: 'normal', line: 'LEVEL: normal (no recent reading of the account limits)' };
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
   if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
+  const w = opts.factor ?? workloadFactor(now, opts.workload);
+  const resets = Date.parse(sample.weekResets);
+  const reserve = dayJobReserve(a, now, resets, w.factor);
+  // The user's overdrive goes before everything else, the free window included.
+  if (activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset)) return overdriveHeadroom(sample, a, reserve, now, readLimitSamples(opts.limits), opts.cpu);
   const free = freeWindowEnd(sample, now, opts.freeReset);
   if (free !== undefined) {
     const five = sample.five ?? 0;
     const level = sample.week < FREE_WEEK_MAX && five < RAMP_FIVE_MAX ? 'ramp' : 'normal';
     return { level, line: `LEVEL: ${level} (free until ${new Date(free).toLocaleString()}: the unused free limit reset clears what this week uses before you press it, so it is pressed then; week ${sample.week.toFixed(0)}% (ramp below ${FREE_WEEK_MAX}%), 5-hour ${five.toFixed(0)}%)` };
   }
-  const w = opts.factor ?? workloadFactor(now, opts.workload);
-  // The day job's use from now to the reset, day by day (the rest of today, then whole days).
-  const resets = Date.parse(sample.weekResets);
-  let units = 0;
-  for (let t = now; t < resets; ) {
-    const d = new Date(t);
-    const end = new Date(d);
-    end.setHours(24, 0, 0, 0);
-    const until = Math.min(end.getTime(), resets);
-    const part = (until - t) / DAY_MS;
-    const weekend = d.getDay() === 0 || d.getDay() === 6;
-    // A promotion's multiplier: the same work costs fewer points.
-    units += (part * (weekend ? a.otherWeekend : a.otherWeekday * w.factor)) / usageMultiplier(t);
-    t = until;
-  }
-  const reserve = units / a.unitsPerPercent;
   const spare = 100 * PACE_RESERVE - sample.week - reserve;
   const five = sample.five ?? 0;
   // Spread the spare part over the working hours left: ramp only while the last hour used less than that
@@ -694,6 +810,8 @@ export function accountHeadroom(opts: { now?: number; file?: string } = {}): Hea
 /** The level for spare-room review prep: ramp only while the last hour left the side project its share. */
 export function prepLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
   const h = accountHeadroom(opts);
+  // Overdrive is the account's, so review prep takes its even share of it too.
+  if (h.level === 'overdrive') return 'ramp';
   if (h.level !== 'ramp') return h.level;
   return h.burn !== undefined && h.target !== undefined && h.burn > h.target * PREP_SHARE ? 'normal' : 'ramp';
 }
@@ -736,7 +854,7 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     // The level for the project's timers: ramp (spare room this week), normal, or hold.
     console.log(g.line);
     if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) {
-      console.log(headroom(folder).line);
+      console.log(headroom(folder, { cpu: cpuBusy() }).line);
       // Which model the ramp work should use: one whose own weekly allowance is spare (the /usage screen).
       console.log(modelAdvice(readUsageScreen(), readLimitSamples().at(-1)?.weekResets).line);
     }

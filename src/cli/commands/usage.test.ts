@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // These tests pace the week over all its hours; the working-hours pace has its own test.
 process.env.JIRALLM_WORK_HOURS = '0-24';
-import { burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -180,6 +180,46 @@ describe('account limits', () => {
     expect(headroom(l.folder, o).level).toBe('hold');
     // No recent reading: normal.
     expect(headroom(l.folder, { ...o, now: NOW + 7 * H }).level).toBe('normal');
+  });
+
+  it('overdrive, the user\'s switch: past the pace to the stop line, paced to use the spare part by the reset', () => {
+    const l = logs();
+    const limits = tmp();
+    const cache = path.join(path.dirname(limits), 'auto-caps.json');
+    const resets = new Date(NOW + 8 * H).toISOString();
+    const at = (t: number, week: number, five = 13) => JSON.stringify({ at: new Date(t).toISOString(), week, five, weekResets: resets });
+    setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
+    const o = { now: NOW, root: l.root, file: l.file, limits, cache, factor: { factor: 1, why: 'test' }, freeReset: {}, cpu: 0.3 };
+    // The week 93%, past the normal pace with the reset 8 h off: hold.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).toBe('hold');
+    // The user switches overdrive on: stop line 97 (no day job in these logs), 4 points in 8 h.
+    expect(setOverdrive(true, { now: NOW, file: l.file, limits })?.until).toBe(resets);
+    const r = headroom(l.folder, o);
+    expect(r.level).toBe('overdrive');
+    expect(r.line).toMatch(/counts as ramp/);
+    expect(r.line).toMatch(/~4\.0% .* in 8\.0 h: need 0\.5%\/h/);
+    expect(r.line).toMatch(/stop line 97%/);
+    expect(gate(l.folder, o).over).toBe(false);
+    // Near the 5-hour limit: back to the gate's hold.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93, 75)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).toBe('hold');
+    // At the stop line: hold.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 98)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).toBe('hold');
+    // A free reset used after it was switched on ends it, and so does the reset.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
+    expect(headroom(l.folder, { ...o, freeReset: { usedAt: new Date(NOW + 1000).toISOString() } }).level).toBe('hold');
+    setOverdrive(false, { file: l.file });
+    expect(headroom(l.folder, o).level).toBe('hold');
+  });
+
+  it('suggests agents by the pace and the computer\'s load', () => {
+    expect(agentAdvice(2, 1, 0.3)).toMatch(/behind the pace: about 2x/);
+    expect(agentAdvice(2, 1, 0.95)).toMatch(/no more agents/);
+    expect(agentAdvice(0.5, 1, 0.3)).toMatch(/ahead of the pace: fewer/);
+    expect(agentAdvice(1, 1, 0.3)).toMatch(/on pace/);
+    expect(agentAdvice(1, undefined, undefined)).toMatch(/start 3 agents/);
   });
 });
 
