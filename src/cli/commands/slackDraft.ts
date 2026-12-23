@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { clearAsks } from './slackTags.js';
 import { loadSlackAuth, parseSlackFileUrl, parseSlackUrl, SlackClient, slackMessageUrl, type SlackLink } from '../../lib/slack.js';
 import { toSlackRichText, toSlackText } from '../../lib/slackFormat.js';
 
@@ -62,6 +65,12 @@ export class SlackDrafts {
     return { id: res.draft?.id ?? '?', updated: false };
   }
 
+  /** The ids of the drafts still waiting unsent. */
+  async activeIds(): Promise<Set<string>> {
+    const { drafts = [] } = await this.call<{ drafts?: Draft[] }>('drafts.list', { is_active: 'true', limit: '100' });
+    return new Set(drafts.filter((d) => !d.is_sent && !d.is_deleted).map((d) => d.id));
+  }
+
   async remove(dest: Destination): Promise<boolean> {
     const old = await this.existing(dest);
     if (!old?.last_updated_ts) return false;
@@ -102,7 +111,68 @@ export async function runSlackDraft(url: string, text: string | undefined, opts:
   }
   const body = opts.file ? readFileSync(opts.file, 'utf8') : text;
   if (!body?.trim()) throw new Error('No text: pass it as an argument or with --file <path>.');
-  const { updated } = await drafts.save(dest, body);
+  const { id, updated } = await drafts.save(dest, body);
+  rememberDraft(process.env.CLAUDE_CODE_SESSION_ID, id);
   console.log(toSlackText(body));
   console.log(`\n✓ ${updated ? 'Updated the draft' : 'Saved a draft'} (${where}) in your Slack Drafts: nothing was sent. Read it in Slack and send it from there. Slack apps already open may only show it after a reload (Ctrl+R) or on reopening: tell the user so.`);
+}
+
+const SESSIONS_DIR = path.join(os.tmpdir(), 'jirallm-sessions');
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The drafts a session saved (`<id>.drafts`), so the watch knows when the user sent them. */
+export function rememberDraft(session: string | undefined, draftId: string, sessionsDir = SESSIONS_DIR): void {
+  if (!session || !SESSION_ID.test(session) || !/^\w{1,40}$/.test(draftId)) return;
+  const file = path.join(sessionsDir, `${session}.drafts`);
+  let ids: string[] = [];
+  try {
+    ids = JSON.parse(readFileSync(file, 'utf8')) as string[];
+  } catch {
+    // First one.
+  }
+  try {
+    writeFileSync(file, JSON.stringify([...new Set([...ids, draftId])]));
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * Drafts a session saved that left the user's Drafts (sent, or deleted): the session's pending "it is in
+ * your Drafts" step is done, so its question and phone reminder go. A top-level draft in a channel no
+ * session follows never came back as "(all by me)", and the To-do stayed after the user sent it
+ * (2026-12-23, #b9a7). Returns the sessions cleared.
+ */
+export async function settleSentDrafts(drafts: Pick<SlackDrafts, 'activeIds'>, sessionsDir = SESSIONS_DIR): Promise<string[]> {
+  let files: string[];
+  try {
+    files = readdirSync(sessionsDir).filter((f) => f.endsWith('.drafts'));
+  } catch {
+    return [];
+  }
+  if (!files.length) return [];
+  const active = await drafts.activeIds();
+  const cleared: string[] = [];
+  for (const f of files) {
+    const session = f.slice(0, -'.drafts'.length);
+    const file = path.join(sessionsDir, f);
+    let ids: string[] = [];
+    try {
+      ids = JSON.parse(readFileSync(file, 'utf8')) as string[];
+    } catch {
+      // Unreadable: drop it.
+    }
+    const left = ids.filter((id) => active.has(id));
+    if (left.length === ids.length && ids.length) continue;
+    if (left.length) writeFileSync(file, JSON.stringify(left));
+    else rmSync(file, { force: true });
+    let asks = '';
+    try {
+      asks = (JSON.parse(readFileSync(path.join(sessionsDir, `${session}.asks`), 'utf8')) as { text?: string }).text ?? '';
+    } catch {
+      // Nothing pending.
+    }
+    if (!left.length && /\bdrafts?\b/i.test(asks) && existsSync(path.join(sessionsDir, `${session}.asks`)) && clearAsks(session, sessionsDir)) cleared.push(session);
+  }
+  return cleared;
 }

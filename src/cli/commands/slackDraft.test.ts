@@ -99,3 +99,21 @@ describe('slack:draft', () => {
     expect(() => drafts.call('chat.postMessage', {})).toThrow('never calls chat.postMessage');
   });
 });
+
+describe('settleSentDrafts', () => {
+  it("clears a session's draft question once its drafts left the user's Drafts", async () => {
+    const { rememberDraft, settleSentDrafts } = await import('./slackDraft.js');
+    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = (await import('node:path')).default;
+    const dir = mkdtempSync(path.join(tmpdir(), 'jl-drafts-'));
+    const s = 'b9a77efc-8f82-4a6d-9b78-234e3eee3ed1';
+    rememberDraft(s, 'Dr1', dir);
+    writeFileSync(path.join(dir, `${s}.asks`), JSON.stringify({ at: 'T', text: 'The message is in your Slack Drafts' }));
+    expect(await settleSentDrafts({ activeIds: async () => new Set(['Dr1']) }, dir)).toEqual([]);
+    expect(existsSync(path.join(dir, `${s}.asks`))).toBe(true);
+    expect(await settleSentDrafts({ activeIds: async () => new Set() }, dir)).toEqual([s]);
+    expect(existsSync(path.join(dir, `${s}.asks`))).toBe(false);
+    expect(existsSync(path.join(dir, `${s}.drafts`))).toBe(false);
+  });
+});

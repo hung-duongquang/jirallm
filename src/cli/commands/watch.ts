@@ -1393,6 +1393,14 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
           const client = new SlackClient(await loadSlackAuth());
           // A :no_bell: reaction of the user's in Slack on a message that tags them: Dismiss, before any session takes it on.
           if (!opts.dryRun) {
+            // Drafts sessions saved that the user has sent: their "it is in your Drafts" questions are done.
+            try {
+              const d = await import('./slackDraft.js');
+              const done = await d.settleSentDrafts(new d.SlackDrafts(client));
+              if (done.length && !opts.quiet) console.log(`${stamp} sent draft(s): cleared the question of ${done.map((s) => '#' + s.slice(0, 4)).join(', ')}`);
+            } catch {
+              // Next round (drafts need the browser token).
+            }
             // The holiday free limit reset: a reminder to press it before it expires (or when a limit blocks).
             try {
               const { freeResetReminder } = await import('./usage.js');
