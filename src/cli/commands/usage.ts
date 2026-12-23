@@ -619,12 +619,12 @@ export const RAMP_FIVE_MAX = 50;
 export type Headroom = { level: 'ramp' | 'normal' | 'hold'; spare?: number; reserve?: number; line: string; burn?: number; target?: number };
 
 /**
- * The side project goes first (user, 2026-12-21: "prioritize side-income a bit more … don't make it too
- * crazy"): it keeps ramping until the last hour ran SIDE_PRIORITY x the even rate, while spare-room review
- * prep starts only below PREP_SHARE x that rate, so it fills what the side project leaves.
+ * The side project and spare-room review prep share the spare part evenly (user, 2026-12-23: "in the long
+ * term prioritizing just the side project is not healthy. So divide the work evenly"; until then the side
+ * project went first, 1.25 against 0.7): both ramp while the last hour ran below the even rate.
  */
-export const SIDE_PRIORITY = 1.25;
-export const PREP_SHARE = 0.7;
+export const SIDE_PRIORITY = 1;
+export const PREP_SHARE = 1;
 
 export function headroom(
   folder: string,
