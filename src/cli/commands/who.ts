@@ -141,7 +141,7 @@ export function runAsks(opts: { outputDir?: string }): void {
  */
 export function otherFolderAsks(sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), skip = new Set<string>()): SessionOverview[] {
   const out: SessionOverview[] = [];
-  let files: string[] = [];
+  let files: string[];
   try {
     files = readdirSync(sessionsDir).filter((f) => f.endsWith('.asks'));
   } catch {
