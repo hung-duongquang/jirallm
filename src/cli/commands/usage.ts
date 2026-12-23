@@ -20,7 +20,7 @@ const DAY_MS = 24 * 3600_000;
 /** day/week: units, "n%" or "auto" (worked out each day from the history, see autoCaps); pace: hold the project while the account's weekly limit is used ahead of its pace. */
 export type Cap = { day?: string; week?: string; pace?: boolean; folder?: string };
 /** Overdrive (2026-12-23): the user's switch to use up the week's spare part before the reset (`pin --overdrive until-reset`). */
-export type Overdrive = { until: string; setAt: string };
+export type Overdrive = { until: string; setAt: string; folders?: string[] };
 export type Budgets = { caps: Record<string, Cap>; unitsPerPercent?: number; calibratedAt?: string; overdrive?: Overdrive };
 
 export const budgetsFile = () => path.join(os.homedir(), '.config', 'jirallm', 'budgets.json');
@@ -647,26 +647,39 @@ export const OVERDRIVE_WEEK_MAX = 97;
 /** Above this share of the CPU in use, no more agents. */
 export const BUSY_CPU = 0.85;
 
-/** Switches overdrive on until this week's reset, or off. */
-export function setOverdrive(on: boolean, opts: { now?: number; file?: string; limits?: string } = {}): Overdrive | undefined {
+/**
+ * Switches overdrive on until this week's reset, or off. With a folder (user, 2026-12-23: "overdrive specific
+ * task type … now i want to overdrive the side income") only that pinned project overdrives and review prep
+ * keeps its normal level; without one the whole account does, review prep included.
+ */
+export function setOverdrive(on: boolean, opts: { now?: number; file?: string; limits?: string; folder?: string } = {}): Overdrive | undefined {
   const now = opts.now ?? Date.now();
   const b = readBudgets(opts.file);
+  const key = opts.folder ? folderKey(opts.folder) : undefined;
   if (!on) {
-    delete b.overdrive;
+    const rest = key && b.overdrive?.folders ? b.overdrive.folders.filter((k) => k !== key) : [];
+    if (rest.length) b.overdrive = { ...b.overdrive!, folders: rest };
+    else delete b.overdrive;
     writeBudgets(b, opts.file);
-    return undefined;
+    return b.overdrive;
   }
   const s = freshSample(now, opts.limits);
   if (!s?.weekResets) throw new Error('Overdrive needs a fresh reading of the account limits: an open Claude Code session with `jirallm status-line` records them');
-  b.overdrive = { until: new Date(s.weekResets).toISOString(), setAt: new Date(now).toISOString() };
+  const until = new Date(s.weekResets).toISOString();
+  // Adding a project to a scoped overdrive of this week keeps the others; an account-wide one stays account-wide.
+  const same = b.overdrive && b.overdrive.until === until && activeOverdrive(now, b, s) ? b.overdrive : undefined;
+  const folders = !key ? undefined : same && !same.folders ? undefined : [...new Set([...(same?.folders ?? []), key])];
+  b.overdrive = { until, setAt: same?.setAt ?? new Date(now).toISOString(), ...(folders ? { folders } : {}) };
   writeBudgets(b, opts.file);
   return b.overdrive;
 }
 
 /** The overdrive in force now: before its reset, in the same week window, and no free reset used since it was switched on. */
-export function activeOverdrive(now: number, b: Budgets, sample?: LimitSample, freeReset?: FreeReset): Overdrive | undefined {
+export function activeOverdrive(now: number, b: Budgets, sample?: LimitSample, freeReset?: FreeReset, folder?: string): Overdrive | undefined {
   const o = b.overdrive;
   if (!o) return undefined;
+  // A scoped overdrive holds only for its projects; the account (folder undefined) only for an unscoped one.
+  if (o.folders && !(folder && o.folders.includes(folderKey(folder)))) return undefined;
   const until = Date.parse(o.until);
   if (!(now < until)) return undefined;
   if (sample?.weekResets && Math.abs(Date.parse(sample.weekResets) - until) > 3600_000) return undefined;
@@ -680,7 +693,7 @@ export const overdriveStop = (reserve: number) => Math.min(OVERDRIVE_WEEK_MAX, 1
 
 /** The stop line for the gate when overdrive is on (undefined: the normal pace applies). */
 function overdriveStopFor(folder: string, now: number, sample: LimitSample, opts: { root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number }; freeReset?: FreeReset }): number | undefined {
-  if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset)) return undefined;
+  if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return undefined;
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
   const reserve = a ? dayJobReserve(a, now, Date.parse(sample.weekResets), (opts.factor ?? workloadFactor(now, opts.workload)).factor) : 0;
   return overdriveStop(reserve);
@@ -768,7 +781,7 @@ export function headroom(
   const resets = Date.parse(sample.weekResets);
   const reserve = dayJobReserve(a, now, resets, w.factor);
   // The user's overdrive goes before everything else, the free window included.
-  if (activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset)) return overdriveHeadroom(sample, a, reserve, now, readLimitSamples(opts.limits), opts.cpu);
+  if (activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return overdriveHeadroom(sample, a, reserve, now, readLimitSamples(opts.limits), opts.cpu);
   const free = freeWindowEnd(sample, now, opts.freeReset);
   if (free !== undefined) {
     const five = sample.five ?? 0;
@@ -810,8 +823,8 @@ export function accountHeadroom(opts: { now?: number; file?: string } = {}): Hea
 /** The level for spare-room review prep: ramp only while the last hour left the side project its share. */
 export function prepLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
   const h = accountHeadroom(opts);
-  // Overdrive is the account's, so review prep takes its even share of it too.
-  if (h.level === 'overdrive') return 'ramp';
+  // An account-wide overdrive includes review prep; one for a project alone leaves prep at normal.
+  if (h.level === 'overdrive') return activeOverdrive(opts.now ?? Date.now(), readBudgets(opts.file), freshSample(opts.now)) ? 'ramp' : 'normal';
   if (h.level !== 'ramp') return h.level;
   return h.burn !== undefined && h.target !== undefined && h.burn > h.target * PREP_SHARE ? 'normal' : 'ramp';
 }

@@ -214,6 +214,25 @@ describe('account limits', () => {
     expect(headroom(l.folder, o).level).toBe('hold');
   });
 
+  it('overdrives one project when the user names its folder, not the others', () => {
+    const l = logs();
+    const limits = tmp();
+    const cache = path.join(path.dirname(limits), 'auto-caps.json');
+    const resets = new Date(NOW + 8 * H).toISOString();
+    const at = (t: number, week: number) => JSON.stringify({ at: new Date(t).toISOString(), week, five: 13, weekResets: resets });
+    setBudget(l.folder, { day: 'auto', week: 'auto', pace: true }, l.file);
+    const other = path.join(path.dirname(l.folder), 'other-project');
+    setBudget(other, { pace: true }, l.file);
+    const o = { now: NOW, root: l.root, file: l.file, limits, cache, factor: { factor: 1, why: 'test' }, freeReset: {}, cpu: 0.3 };
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
+    expect(setOverdrive(true, { now: NOW, file: l.file, limits, folder: l.folder })?.folders).toHaveLength(1);
+    expect(headroom(l.folder, o).level).toBe('overdrive');
+    expect(gate(other, o).over).toBe(true);
+    // Off for that folder: the scoped overdrive is gone.
+    expect(setOverdrive(false, { file: l.file, folder: l.folder })).toBeUndefined();
+    expect(headroom(l.folder, o).level).toBe('hold');
+  });
+
   it('suggests agents by the pace and the computer\'s load', () => {
     expect(agentAdvice(2, 1, 0.3)).toMatch(/behind the pace: about 2x/);
     expect(agentAdvice(2, 1, 0.95)).toMatch(/no more agents/);
