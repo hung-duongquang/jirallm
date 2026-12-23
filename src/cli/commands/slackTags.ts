@@ -96,7 +96,7 @@ export type SlackTag = {
   team?: boolean;
 };
 
-type TagsState = { me?: string; since?: string; tags: SlackTag[]; memberOf?: { day: string; ids: string[] } };
+type TagsState = { me?: string; since?: string; tags: SlackTag[]; memberOf?: { day: string; ids: string[] }; teamMuted?: string[] };
 
 /*
  * Team asks (2026-12-23): "Hey you guys, the first version of the ai toolkit is here, try it out and give me
@@ -144,7 +144,7 @@ export async function teamAskMatches(client: Pick<SlackClient, 'call' | 'search'
       const ch = m.channel;
       const top = !/[?&]thread_ts=/.test(m.permalink) || new URL(m.permalink).searchParams.get('thread_ts') === m.ts;
       if (Number(m.ts) <= since || !m.user || m.user === me || !ch?.id || ch.is_im || ch.is_mpim || !member.has(ch.id) || !top) continue;
-      if (!looksLikeTeamAsk(m.text ?? '')) continue;
+      if (!looksLikeTeamAsk(m.text ?? '') || state.teamMuted?.includes(ch.id.toLowerCase())) continue;
       seen.set(m.permalink, m);
     }
   }
@@ -461,6 +461,9 @@ export function dismissThread(
   const tag = state.tags.find((t) => t.dir === dir);
   if (tag) {
     Object.assign(tag, { dismissed: true, muted: true, handledAt: tag.handledAt ?? stamp });
+    // A dismissed team ask mutes team asks from its channel (tags there still come): the Employee Recognition
+    // Awards vote in #topicus-vietnam opened a session the user did not want (2026-12-23).
+    if (tag.team) state.teamMuted = [...new Set([...(state.teamMuted ?? []), dir.split('-')[0]!])];
     delete tag.triagingAt;
     writeTags(outputDir, state);
   }

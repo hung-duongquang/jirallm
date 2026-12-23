@@ -27,7 +27,8 @@ export function triagePrompt(threadFile: string, images: string[], team = false)
       'Read the thread and every image (the Read tool shows images). Do nothing else: no other tool, no writes.',
       'Decide whether its first message asks something of each member, me included:',
       '- "request": it plainly asks every reader to do something (try a tool and give feedback, fill in a form or survey, vote, sign up, review something by a date), and my own replies in the thread do not show it done;',
-      '- "chat": anything else: an announcement or FYI, a question that one person answering settles, an ask aimed at a role or person I am not, a social event, or something already handled in the replies.',
+      '- "chat": anything else: an announcement or FYI, a question that one person answering settles, an ask aimed at a role or person I am not, something already handled in the replies, and anything company-wide about HR, culture or social life (awards, nominations, votes, polls, celebrations, parties, competitions, gifts, events, well-being or engagement surveys), even when it asks everyone to take part: I handle those myself in Slack.',
+      '- Only work counts as "request": my team\'s tools, code, process or product, where my input shapes the work.',
       'When unsure, answer "chat": I only want sessions for asks that are clearly mine too.',
       'Answer with one line of JSON only, no prose: {"kind":"chat|request","summary":"what is asked, max 15 words"}',
     ].join('\n');

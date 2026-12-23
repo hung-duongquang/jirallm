@@ -155,3 +155,10 @@ describe('team asks', () => {
     expect(p).not.toMatch(/^A teammate tagged me/);
   });
 });
+
+describe('team ask triage scope', () => {
+  it('keeps company HR and social asks out', async () => {
+    const { triagePrompt } = await import('./slackTriage.js');
+    expect(triagePrompt('t.md', [], true)).toMatch(/awards, nominations, votes/);
+  });
+});
