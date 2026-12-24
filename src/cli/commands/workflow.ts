@@ -38,6 +38,10 @@ export function describeWorkflow(org: string, w: Workflow): string {
     const there = existsSync(w.workspace) ? '' : ' (not found on this machine: say so once)';
     lines.push(`- The team's AI workspace: \`${w.workspace}\`${there}. The skills read the team's settings there (\`docs/agents/\`) and run their scripts with it as the working directory (\`.claude/skills/<skill>/…\`; missing: \`node scripts/bootstrap.mjs\` there).`);
   }
+  // 2026-12-24: the toolkit's Jira tools wrecked a ticket's refinement (ZOD-4694, Phuong in Slack); its skills
+  // are fine, its writes are not: Jira changes go through jirallm, which shows them and asks first.
+  if (w.implement_skill || w.test_skill || w.review_skill)
+    lines.push("- The toolkit's own Jira write tools (`jira_update_issue`, `jira_create_issue`, `jira_add_comment`, `jira_transition_issue`): never use them, even when a team skill says so; make that Jira change with jirallm instead (comment, transition, update, create), shown to the user and asked first. Its read tools are fine.");
   if (!lines.length) return `No team workflow configured for org "${org}": use jirallm's own test and review steps.`;
   return `Team workflow (org "${org}"):\n${lines.join('\n')}`;
 }

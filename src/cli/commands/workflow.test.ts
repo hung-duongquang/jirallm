@@ -61,5 +61,6 @@ describe('runWorkflow', () => {
 
   it('names an implement skill alongside jirallm\'s steps', () => {
     expect(describeWorkflow('acme', { implement_skill: 'build-with-evidence' })).toMatch(/Implementing a ticket: also the skill `build-with-evidence`/);
+    expect(describeWorkflow('acme', { review_skill: 'ai-review' })).toMatch(/Jira write tools .*never use them/);
   });
 });
