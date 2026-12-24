@@ -154,7 +154,9 @@ export function questionOf(reply) {
   // send it (2026-12-17, the PR #3447 session: no notice).
   // "…; open Chrome and I'll check for replies" is the user's step before Claude can go on (2026-12-16: a
   // project session waited on it, no notice).
-  const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r));
+  // A draft Claude is still to write ("After that I'll put a short message for Trung and Trang in your Drafts") is
+  // nothing for the user yet (2026-12-24, #c917).
+  const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r) && !/\b(?:I'll|I will|I'm going to|I am going to|I'd)\s+(?:\w+\s+)?(?:put|save|add|leave|write|draft|place|drop)\b/i.test(r));
   return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }
 

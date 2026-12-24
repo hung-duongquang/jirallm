@@ -285,5 +285,8 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     // A pending question is settled by "when Trung answers, I'll tell you" in a change-report turn.
     expect(run("When Trung answers, I'll tell you whether the ticket needs a change.", '<task-notification> x', 'is it OK?')).toBeUndefined();
     expect(run('When you answer, I go on.', '<task-notification> x', 'is it OK?')).toBe('is it OK?');
+    // A draft still to be written is nothing for the user yet.
+    expect(run("Checking the code first.\n\nAfter that I'll put a short message for Trung and Trang in your Drafts", 'go')).toBeUndefined();
+    expect(run('The reply is saved in your Slack Drafts, unsent.', 'go')).toBeDefined();
   });
 });
