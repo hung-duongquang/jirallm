@@ -798,7 +798,8 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
     `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
     `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
     // Overdrive goes all in (user, 2026-12-24: "do an insane ramp up for burning"): up to 5x the agents.
-    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX)}`,
+    // 2026-12-24: a session started each agent in the foreground and waited, so only one ran at a time.
+    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX)} (in the background, side by side: run_in_background or several Agent calls in one message; a foreground agent blocks the session and runs alone)`,
   ];
   return { level, spare, reserve, burn, target: need, line: `LEVEL: ${level} (${why.join('; ')})` };
 }
