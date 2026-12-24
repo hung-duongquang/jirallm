@@ -95,6 +95,76 @@ export async function withThreadParent(slack: Pick<SlackClient, 'call'>, link: S
   return parent && parent !== link.ts ? { ...link, threadTs: parent } : link;
 }
 
+/*
+ * Tags in drafts (2026-12-24, the user: "the draft message on slack currently cannot tag people"): a session
+ * writes "@Trung", which Slack keeps as plain text. A tag needs the user id (<@U…>, a user element in the
+ * draft's rich text), so @names are matched against the people of the conversation: the thread's (or the
+ * conversation's recent) authors and, in a DM or group DM, its members.
+ */
+export type MentionCandidate = { id: string; names: string[] };
+
+/** Lower case, no accents ("Hưng" = "hung", "đ" = "d"). */
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim();
+
+/** "@Name" → "<@U…>" where Name (up to four words) names exactly one candidate; the rest stays as typed. */
+export function replaceMentions(body: string, people: MentionCandidate[]): { text: string; tagged: string[]; unknown: string[] } {
+  const byName = new Map<string, Set<string>>();
+  for (const p of people) for (const n of p.names) if (fold(n)) (byName.get(fold(n)) ?? byName.set(fold(n), new Set()).get(fold(n))!).add(p.id);
+  const tagged: string[] = [];
+  const unknown: string[] = [];
+  const text = body.replace(/(^|[^\w<@])@([\p{L}\p{N}][\p{L}\p{N}._'-]*(?: [\p{L}][\p{L}\p{N}._'-]*){0,3})/gu, (all, lead: string, words: string) => {
+    const parts = words.split(' ');
+    for (let n = parts.length; n > 0; n--) {
+      const name = parts.slice(0, n).join(' ').replace(/[.'-]+$/, '');
+      const ids = byName.get(fold(name));
+      if (ids?.size === 1) {
+        const id = [...ids][0]!;
+        tagged.push(`${name} (${id})`);
+        return `${lead}<@${id}>${words.slice(name.length)}`;
+      }
+    }
+    unknown.push(parts[0]!);
+    return all;
+  });
+  return { text, tagged, unknown };
+}
+
+/** The people a draft to this place may tag. Never throws: no candidates when Slack refuses. */
+export async function mentionCandidates(slack: Pick<SlackClient, 'call'>, channel: string, threadTs?: string): Promise<MentionCandidate[]> {
+  const ids = new Set<string>();
+  try {
+    const page = threadTs
+      ? await slack.call<{ messages?: Array<{ user?: string }> }>('conversations.replies', { channel, ts: threadTs, limit: '200' })
+      : await slack.call<{ messages?: Array<{ user?: string }> }>('conversations.history', { channel, limit: '100' });
+    for (const m of page.messages ?? []) if (m.user) ids.add(m.user);
+  } catch {
+    // Only fewer candidates.
+  }
+  // A DM or group DM: its members too (a channel's can be thousands).
+  if (/^[DG]/.test(channel)) {
+    try {
+      const page = await slack.call<{ members?: string[] }>('conversations.members', { channel, limit: '200' });
+      for (const id of page.members ?? []) ids.add(id);
+    } catch {
+      // Only fewer candidates.
+    }
+  }
+  const out: MentionCandidate[] = [];
+  for (const id of ids) {
+    try {
+      const res = await slack.call<{ user?: { name?: string; real_name?: string; deleted?: boolean; is_bot?: boolean; profile?: { display_name?: string; real_name?: string } } }>('users.info', { user: id });
+      const u = res.user;
+      if (!u || u.deleted || u.is_bot) continue;
+      const real = u.profile?.real_name || u.real_name || '';
+      // The first name too: the team writes "@Trung" for "Trung Nguyen Duc".
+      out.push({ id, names: [real, real.split(/\s+/)[0] ?? '', u.profile?.display_name ?? '', u.name ?? ''].filter(Boolean) });
+    } catch {
+      // Unknown user: not taggable.
+    }
+  }
+  return out;
+}
+
 export async function runSlackDraft(url: string, text: string | undefined, opts: SlackDraftOptions, client?: SlackClient): Promise<void> {
   const auth = client ? undefined : await loadSlackAuth();
   if (auth && !auth.token.startsWith('xoxc-')) {
@@ -109,11 +179,15 @@ export async function runSlackDraft(url: string, text: string | undefined, opts:
     console.log((await drafts.remove(dest)) ? `✓ Deleted the draft ${where}.` : `No draft waiting as a ${where}.`);
     return;
   }
-  const body = opts.file ? readFileSync(opts.file, 'utf8') : text;
-  if (!body?.trim()) throw new Error('No text: pass it as an argument or with --file <path>.');
+  const typed = opts.file ? readFileSync(opts.file, 'utf8') : text;
+  if (!typed?.trim()) throw new Error('No text: pass it as an argument or with --file <path>.');
+  const mentions = /(^|[^\w<@])@\p{L}/u.test(typed) ? replaceMentions(typed, await mentionCandidates(slack, link.channel, dest.thread_ts)) : undefined;
+  const body = mentions?.text ?? typed;
   const { id, updated } = await drafts.save(dest, body);
   rememberDraft(process.env.CLAUDE_CODE_SESSION_ID, id);
   console.log(toSlackText(body));
+  if (mentions?.tagged.length) console.log(`\nTagged: ${mentions.tagged.join(', ')}`);
+  if (mentions?.unknown.length) console.log(`\nNot tagged (no one by that name in this conversation, or more than one): @${mentions.unknown.join(', @')}. Write <@U…> with their Slack user id to tag them.`);
   console.log(`\n✓ ${updated ? 'Updated the draft' : 'Saved a draft'} (${where}) in your Slack Drafts: nothing was sent. Read it in Slack and send it from there. Slack apps already open may only show it after a reload (Ctrl+R) or on reopening: tell the user so.`);
 }
 

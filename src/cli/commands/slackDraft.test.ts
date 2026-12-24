@@ -117,3 +117,18 @@ describe('settleSentDrafts', () => {
     expect(existsSync(path.join(dir, `${s}.drafts`))).toBe(false);
   });
 });
+
+describe('replaceMentions', () => {
+  it('tags @names of the conversation by their user id, first names and accents included', async () => {
+    const { replaceMentions } = await import('./slackDraft.js');
+    const people = [
+      { id: 'U1', names: ['Trung Nguyen Duc', 'Trung', 'trung.nguyen'] },
+      { id: 'U2', names: ['Trang Mai Thi Thu', 'Trang'] },
+      { id: 'U3', names: ['Hưng Dương', 'Hưng'] },
+      { id: 'U4', names: ['Trung Le', 'Trung'] },
+    ];
+    const r = replaceMentions('@Trang test giúp em nha, @Hung cũng vậy. Mail me@x.nl, @Trung Le check, @Trung?', people);
+    expect(r.text).toBe('<@U2> test giúp em nha, <@U3> cũng vậy. Mail me@x.nl, <@U4> check, @Trung?');
+    expect(r.unknown).toEqual(['Trung?'.replace('?', '')]);
+  });
+});
