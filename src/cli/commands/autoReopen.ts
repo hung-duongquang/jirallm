@@ -244,7 +244,7 @@ export function nudgeIdleProjects(
   const now = opts.now ?? Date.now();
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
   const stateFile = path.join(outputDir, '.overdrive-nudge.json');
-  let state: Record<string, string> = {};
+  let state: Record<string, string>;
   try {
     state = JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, string>;
   } catch {
