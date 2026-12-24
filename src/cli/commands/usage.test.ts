@@ -342,6 +342,8 @@ describe('overdrive over Christmas', () => {
     const { overdriveFiveMax, agentAdvice, OVERDRIVE_AGENTS_MAX } = await import('./usage.js');
     expect(overdriveFiveMax(new Date(2026, 11, 28, 10).getTime())).toBe(90);
     expect(overdriveFiveMax(new Date(2027, 0, 5, 10).getTime())).toBe(70);
+    expect(overdriveFiveMax(new Date(2027, 0, 5, 23).getTime())).toBe(98);
+    expect(overdriveFiveMax(new Date(2027, 0, 5, 20).getTime())).toBe(90);
     expect(agentAdvice(4, 0.8, 0, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x/);
     expect(agentAdvice(4, 0.8, 0)).toMatch(/about 3x/);
   });

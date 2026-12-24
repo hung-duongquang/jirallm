@@ -752,6 +752,8 @@ export function overdriveDeadline(now: number, resets: number, free: FreeReset, 
 
 /** The 5-hour window overdrive may fill: the day job's working hours keep the usual 70%, the rest of the day 90%. */
 export const OVERDRIVE_FIVE_MAX = 90;
+/** At night overdrive fills the five-hour window almost up: nobody works then (user, 2026-12-24: "ramp even harder to use all"). */
+export const OVERDRIVE_NIGHT_FIVE_MAX = 98;
 /** The most the agents hint multiplies by in overdrive. */
 export const OVERDRIVE_AGENTS_MAX = 5;
 /**
@@ -764,6 +766,8 @@ export function isHolidayLull(now: number): boolean {
 }
 
 export function overdriveFiveMax(now: number): number {
+  const h = new Date(now).getHours();
+  if (h >= 22 || h < 7) return OVERDRIVE_NIGHT_FIVE_MAX;
   return workMs(now, now + 60_000) > 0 && !isHolidayLull(now) ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
 }
 
