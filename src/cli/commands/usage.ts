@@ -726,6 +726,13 @@ export function cpuBusy(ms = 400): number | undefined {
 
 /** How many agents to run, against the ones running now: more when behind the pace, fewer when ahead or the computer is busy. */
 export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined, max = 3): string {
+  // Overdrive (max > 3): Claude agents run remotely and barely load this computer, so a busy CPU only rules out
+  // local heavy work (2026-12-24: "no more agents, CPU 87%" kept the side project at 0 agents and 1%/h while
+  // overdrive needed 3.8%/h).
+  if (max > 3 && cpu !== undefined && cpu >= BUSY_CPU) {
+    const plain = agentAdvice(need, burn, undefined, max);
+    return `${plain}; computer busy (CPU ${(cpu * 100).toFixed(0)}%): agents that write, research or review are fine, run no Docker or test suites side by side`;
+  }
   const busy = cpu !== undefined && cpu >= BUSY_CPU ? `computer busy (CPU ${(cpu * 100).toFixed(0)}%)` : '';
   if (burn === undefined) return busy ? `${busy}: no more agents` : 'no last-hour reading yet: start 3 agents side by side';
   if (need <= 0) return 'nothing left to use: finish what runs';

@@ -348,6 +348,8 @@ describe('overdrive over Christmas', () => {
     expect(overdriveFiveMax(new Date(2027, 0, 5, 20).getTime())).toBe(90);
     expect(agentAdvice(4, 0.8, 0, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x/);
     expect(agentAdvice(4, 0.8, 0)).toMatch(/about 3x/);
+    expect(agentAdvice(4, 0.8, 0.9, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x.*agents that write, research or review are fine/);
+    expect(agentAdvice(4, 0.8, 0.9)).toMatch(/no more agents/);
     process.env.JIRALLM_WORK_HOURS = was;
   });
 });

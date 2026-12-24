@@ -254,6 +254,13 @@ export function nudgeIdleProjects(
   const key = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const lines: string[] = [];
   let sessions = opts.sessions;
+  const startedAt = (id: string) => {
+    try {
+      return statSync(path.join(sessionsDir, `${id}.start`)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
   for (const cap of Object.values(readBudgets(opts.budgets).caps)) {
     if (!cap.pace || !cap.folder) continue;
     if (now - Date.parse(state[key(cap.folder)] ?? '') < NUDGE_EVERY_MS) continue;
@@ -262,7 +269,9 @@ export function nudgeIdleProjects(
     sessions ??= claudeSessions(outputDir, 7, sessionsDir, now);
     const mine = sessions
       .filter((s) => s.project && Date.parse(s.lastActivity) > 0 && key(sessionCwd(s.id, sessionsDir) || '') === key(cap.folder!))
-      .sort((a, b) => Number(b.running) - Number(a.running) || b.lastActivity.localeCompare(a.lastActivity))[0];
+      // The newest started: the handoff chain starts each successor afresh; an older side session of the folder
+      // (a one-off task such as a sale listing) is not the project (2026-12-24: the nudge went to "Bike sale listing").
+      .sort((a, b) => Number(b.running) - Number(a.running) || startedAt(b.id) - startedAt(a.id) || b.lastActivity.localeCompare(a.lastActivity))[0];
     if (!mine || now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS) continue;
     const why = `overdrive behind pace (last hour ${h.burn.toFixed(1)}%/h, needs ${h.target.toFixed(1)}%/h)`;
     if (mine.running) {
