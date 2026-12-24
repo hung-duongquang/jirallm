@@ -10,7 +10,7 @@
  * MAX_RUNNING sessions already run, and one session per news line (two sessions following the same PR
  * do not both reopen for its failed CI).
  */
-import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
@@ -18,7 +18,7 @@ import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from '
 import { openJirallmWindow } from './resume.js';
 import { sessionCwd } from './notify.js';
 import { claudeSessions } from './sessions.js';
-import { overBudget } from './usage.js';
+import { headroom, overBudget, readBudgets, type Headroom } from './usage.js';
 
 /** News that needs the session to do something (an author push = re-review for a review session); merges and approvals are left out. */
 export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
@@ -59,8 +59,8 @@ export function resumePrompt(wake: string, pinned: boolean): string {
 }
 
 /** Marks a session so its next `jirallm resume` starts with WAKE_PROMPT (DAY_PROMPT for a project's workday start). */
-export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now(), kind: 'news' | 'day' = 'news'): void {
-  writeFileSync(wakeFile(sessionsDir, id), `${kind === 'day' ? 'day ' : ''}${new Date(now).toISOString()}`);
+export function markWake(id: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now(), kind: 'news' | 'day' | 'nudge' = 'news'): void {
+  writeFileSync(wakeFile(sessionsDir, id), `${kind === 'news' ? '' : `${kind} `}${new Date(now).toISOString()}`);
 }
 
 /** For `jirallm resume`: the first prompt of a session jirallm reopened, or '' (the marker is taken once). */
@@ -68,9 +68,9 @@ export function takeWakePrompt(id: string, sessionsDir: string, now = Date.now()
   const f = wakeFile(sessionsDir, id);
   try {
     const fresh = now - statSync(f).mtimeMs < WAKE_FRESH_MS;
-    const day = readFileSync(f, 'utf8').startsWith('day');
+    const kind = readFileSync(f, 'utf8');
     unlinkSync(f);
-    return fresh ? (day ? DAY_PROMPT : WAKE_PROMPT) : '';
+    return fresh ? (kind.startsWith('day') ? DAY_PROMPT : kind.startsWith('nudge') ? NUDGE_PROMPT : WAKE_PROMPT) : '';
   } catch {
     return '';
   }
@@ -217,6 +217,69 @@ export function autoReopenSessions(
     lines.push(`starting the workday of project "${s.title}" (#${id.slice(0, 4)})`);
   }
   writeFileSync(stateFile, JSON.stringify({ since, opened, days: day.started, held }, null, 2));
+  return lines;
+}
+
+/** Overdrive behind this share of its needed rate: the pinned project is woken up. */
+export const NUDGE_BEHIND = 0.6;
+/** At most one nudge per project in this time. */
+export const NUDGE_EVERY_MS = 45 * 60_000;
+/** A session busy in the last minutes is working: no nudge. */
+export const NUDGE_QUIET_MS = 10 * 60_000;
+
+/** The prompt that wakes a pinned project while overdrive is behind pace. */
+export const NUDGE_PROMPT =
+  'Overdrive is on and the account is behind its pace. Run `jirallm usage --gate`, then pick the most valuable items from this project\'s own plan and backlog and start them now, ' +
+  'with as many agents as its hint says. Spare budget in overdrive is reason enough to work on parked or deferred items; keep the project\'s own checks. Ask me only what really needs me.';
+
+/**
+ * A pinned project under overdrive that went quiet is woken up (2026-12-24: the side-income session decided
+ * "nothing is due" round after round while overdrive needed 3.6%/h and the account ran 0.9%/h; the user asked
+ * jirallm to restart it). A running session gets a change notice for itself; a closed one is resumed.
+ */
+export function nudgeIdleProjects(
+  outputDir: string,
+  opts: { sessionsDir?: string; now?: number; open?: (id: string, cwd: string, title: string) => void; level?: (folder: string) => Headroom; budgets?: string; sessions?: ReturnType<typeof claudeSessions> } = {}
+): string[] {
+  const now = opts.now ?? Date.now();
+  const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+  const stateFile = path.join(outputDir, '.overdrive-nudge.json');
+  let state: Record<string, string> = {};
+  try {
+    state = JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, string>;
+  } catch {
+    state = {};
+  }
+  const level = opts.level ?? ((folder: string) => headroom(folder, { now }));
+  const key = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const lines: string[] = [];
+  let sessions = opts.sessions;
+  for (const cap of Object.values(readBudgets(opts.budgets).caps)) {
+    if (!cap.pace || !cap.folder) continue;
+    if (now - Date.parse(state[key(cap.folder)] ?? '') < NUDGE_EVERY_MS) continue;
+    const h = level(cap.folder);
+    if (h.level !== 'overdrive' || h.burn === undefined || !h.target || h.burn >= h.target * NUDGE_BEHIND) continue;
+    sessions ??= claudeSessions(outputDir, 7, sessionsDir, now);
+    const mine = sessions
+      .filter((s) => s.project && Date.parse(s.lastActivity) > 0 && key(sessionCwd(s.id, sessionsDir) || '') === key(cap.folder!))
+      .sort((a, b) => Number(b.running) - Number(a.running) || b.lastActivity.localeCompare(a.lastActivity))[0];
+    if (!mine || now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS) continue;
+    const why = `overdrive behind pace (last hour ${h.burn.toFixed(1)}%/h, needs ${h.target.toFixed(1)}%/h)`;
+    if (mine.running) {
+      try {
+        appendFileSync(path.join(outputDir, 'CHANGES.md'), `\n## ${stampOf(now)}\n\n- session/${mine.id}: ${why}, quiet ${Math.round((now - Date.parse(mine.lastActivity)) / 60_000)} min. ${NUDGE_PROMPT}\n`);
+      } catch {
+        continue;
+      }
+      lines.push(`nudging project "${mine.title}" (#${mine.id.slice(0, 4)}): ${why}`);
+    } else {
+      markWake(mine.id, sessionsDir, now, 'nudge');
+      (opts.open ?? defaultOpen())(mine.id, sessionCwd(mine.id, sessionsDir), mine.title);
+      lines.push(`resuming project "${mine.title}" (#${mine.id.slice(0, 4)}): ${why}`);
+    }
+    state[key(cap.folder)] = new Date(now).toISOString();
+  }
+  if (lines.length) writeFileSync(stateFile, JSON.stringify(state, null, 2));
   return lines;
 }
 

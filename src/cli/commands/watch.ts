@@ -1525,8 +1525,9 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     }
     if (opts.autoReopen && !opts.dryRun) {
       try {
-        const { autoReopenSessions } = await import('./autoReopen.js');
+        const { autoReopenSessions, nudgeIdleProjects } = await import('./autoReopen.js');
         for (const line of autoReopenSessions(outputDir)) console.log(`${stamp} auto-reopen: ${line}`);
+        for (const line of nudgeIdleProjects(outputDir)) console.log(`${stamp} auto-reopen: ${line}`);
       } catch (err) {
         console.log(`${stamp} auto-reopen: failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`);
       }

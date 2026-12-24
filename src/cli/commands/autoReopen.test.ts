@@ -108,3 +108,39 @@ describe('resuming a pinned project', () => {
     expect(TIMERS_PROMPT).not.toMatch(/"/);
   });
 });
+
+describe('overdrive nudge', () => {
+  it('wakes a quiet pinned project while overdrive is behind pace, at most every 45 minutes', async () => {
+    const { nudgeIdleProjects, NUDGE_PROMPT } = await import('./autoReopen.js');
+    const { readFileSync, mkdirSync } = await import('node:fs');
+    const root = mkdtempSync(path.join(os.tmpdir(), 'jl-nudge-'));
+    const out = path.join(root, 'out');
+    const sessions = path.join(root, 'sessions');
+    mkdirSync(out);
+    mkdirSync(sessions);
+    const budgets = path.join(root, 'budgets.json');
+    const side = path.join(root, 'side');
+    mkdirSync(side);
+    writeFileSync(budgets, JSON.stringify({ caps: { side: { pace: true, folder: side } } }));
+    writeFileSync(path.join(sessions, 's1.start'), side);
+    const now = Date.parse('2026-12-24T05:00:00Z');
+    const s = (min: number, running = true) => [{ id: 's1', title: 'Side', project: true, running, lastActivity: new Date(now - min * 60_000).toISOString() }] as never;
+    const behind = () => ({ level: 'overdrive' as const, line: '', burn: 0.9, target: 3.6 });
+    const opened: string[] = [];
+    const open = (id: string) => opened.push(id);
+    // Busy 5 minutes ago: left alone.
+    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(5), open })).toEqual([]);
+    // Quiet 20 minutes and running: a notice for the session itself.
+    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(20), open })[0]).toMatch(/^nudging project "Side"/);
+    expect(readFileSync(path.join(out, 'CHANGES.md'), 'utf8')).toContain(`- session/s1: overdrive behind pace (last hour 0.9%/h, needs 3.6%/h), quiet 20 min. ${NUDGE_PROMPT}`);
+    // Again within 45 minutes: nothing.
+    expect(nudgeIdleProjects(out, { now: now + 30 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(50), open })).toEqual([]);
+    // Closed later: resumed.
+    expect(nudgeIdleProjects(out, { now: now + 50 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(70, false), open })[0]).toMatch(/^resuming project/);
+    expect(opened).toEqual(['s1']);
+    expect(takeWakePrompt('s1', sessions, now + 50 * 60_000)).toBe(NUDGE_PROMPT);
+    // On pace, or no overdrive: nothing.
+    expect(nudgeIdleProjects(out, { now: now + 200 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'overdrive', line: '', burn: 3, target: 3.6 }), sessions: s(70), open })).toEqual([]);
+    expect(nudgeIdleProjects(out, { now: now + 200 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'ramp', line: '', burn: 0, target: 3.6 }), sessions: s(70), open })).toEqual([]);
+  });
+});
