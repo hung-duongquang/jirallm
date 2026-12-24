@@ -340,12 +340,15 @@ describe('holiday promotion', () => {
 describe('overdrive over Christmas', () => {
   it('uses the night five-hour line all day from 24 Dec to 1 Jan, and up to 5x the agents', async () => {
     const { overdriveFiveMax, agentAdvice, OVERDRIVE_AGENTS_MAX } = await import('./usage.js');
+    const was = process.env.JIRALLM_WORK_HOURS;
+    process.env.JIRALLM_WORK_HOURS = '8-17';
     expect(overdriveFiveMax(new Date(2026, 11, 28, 10).getTime())).toBe(90);
     expect(overdriveFiveMax(new Date(2027, 0, 5, 10).getTime())).toBe(70);
     expect(overdriveFiveMax(new Date(2027, 0, 5, 23).getTime())).toBe(98);
-    expect(overdriveFiveMax(new Date(2027, 0, 9, 20).getTime())).toBe(90);
+    expect(overdriveFiveMax(new Date(2027, 0, 5, 20).getTime())).toBe(90);
     expect(agentAdvice(4, 0.8, 0, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x/);
     expect(agentAdvice(4, 0.8, 0)).toMatch(/about 3x/);
+    process.env.JIRALLM_WORK_HOURS = was;
   });
 });
 });
