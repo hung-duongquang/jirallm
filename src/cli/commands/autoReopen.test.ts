@@ -139,6 +139,8 @@ describe('overdrive nudge', () => {
     expect(nudgeIdleProjects(out, { now: now + 50 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(70, false), open })[0]).toMatch(/^resuming project/);
     expect(opened).toEqual(['s1']);
     expect(takeWakePrompt('s1', sessions, now + 50 * 60_000)).toBe(NUDGE_PROMPT);
+    // After a shutdown there is no last-hour reading: behind too.
+    expect(nudgeIdleProjects(out, { now: now + 100 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'overdrive', line: '', target: 5 }), sessions: s(300, false), open })[0]).toMatch(/no reading/);
     // On pace, or no overdrive: nothing.
     expect(nudgeIdleProjects(out, { now: now + 200 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'overdrive', line: '', burn: 3, target: 3.6 }), sessions: s(70), open })).toEqual([]);
     expect(nudgeIdleProjects(out, { now: now + 200 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'ramp', line: '', burn: 0, target: 3.6 }), sessions: s(70), open })).toEqual([]);

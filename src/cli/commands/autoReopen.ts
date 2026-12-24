@@ -265,15 +265,18 @@ export function nudgeIdleProjects(
     if (!cap.pace || !cap.folder) continue;
     if (now - Date.parse(state[key(cap.folder)] ?? '') < NUDGE_EVERY_MS) continue;
     const h = level(cap.folder);
-    if (h.level !== 'overdrive' || h.burn === undefined || !h.target || h.burn >= h.target * NUDGE_BEHIND) continue;
+    // No last-hour reading (the machine was off: 2026-12-24 21:00, nothing came back after a 6-hour shutdown) counts as 0.
+    const burn = h.burn ?? 0;
+    if (h.level !== 'overdrive' || !h.target || burn >= h.target * NUDGE_BEHIND) continue;
     sessions ??= claudeSessions(outputDir, 7, sessionsDir, now);
     const mine = sessions
-      .filter((s) => s.project && Date.parse(s.lastActivity) > 0 && key(sessionCwd(s.id, sessionsDir) || '') === key(cap.folder!))
+      // A session that handed off is not the project any more: its successor is.
+      .filter((s) => s.project && Date.parse(s.lastActivity) > 0 && !existsSync(path.join(sessionsDir, `${s.id}.handedoff`)) && key(sessionCwd(s.id, sessionsDir) || '') === key(cap.folder!))
       // The newest started: the handoff chain starts each successor afresh; an older side session of the folder
       // (a one-off task such as a sale listing) is not the project (2026-12-24: the nudge went to "Bike sale listing").
       .sort((a, b) => Number(b.running) - Number(a.running) || startedAt(b.id) - startedAt(a.id) || b.lastActivity.localeCompare(a.lastActivity))[0];
     if (!mine || now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS) continue;
-    const why = `overdrive behind pace (last hour ${h.burn.toFixed(1)}%/h, needs ${h.target.toFixed(1)}%/h)`;
+    const why = `overdrive behind pace (last hour ${h.burn === undefined ? 'no reading' : `${burn.toFixed(1)}%/h`}, needs ${h.target.toFixed(1)}%/h)`;
     if (mine.running) {
       try {
         appendFileSync(path.join(outputDir, 'CHANGES.md'), `\n## ${stampOf(now)}\n\n- session/${mine.id}: ${why}, quiet ${Math.round((now - Date.parse(mine.lastActivity)) / 60_000)} min. ${NUDGE_PROMPT}\n`);
