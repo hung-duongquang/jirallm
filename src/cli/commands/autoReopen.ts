@@ -221,9 +221,9 @@ export function autoReopenSessions(
 }
 
 /** Overdrive behind this share of its needed rate: the pinned project is woken up. */
-export const NUDGE_BEHIND = 0.6;
+export const NUDGE_BEHIND = 0.8;
 /** At most one nudge per project in this time. */
-export const NUDGE_EVERY_MS = 45 * 60_000;
+export const NUDGE_EVERY_MS = 30 * 60_000;
 /** A session busy in the last minutes is working: no nudge. */
 export const NUDGE_QUIET_MS = 10 * 60_000;
 

@@ -725,13 +725,13 @@ export function cpuBusy(ms = 400): number | undefined {
 }
 
 /** How many agents to run, against the ones running now: more when behind the pace, fewer when ahead or the computer is busy. */
-export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined): string {
+export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined, max = 3): string {
   const busy = cpu !== undefined && cpu >= BUSY_CPU ? `computer busy (CPU ${(cpu * 100).toFixed(0)}%)` : '';
   if (burn === undefined) return busy ? `${busy}: no more agents` : 'no last-hour reading yet: start 3 agents side by side';
   if (need <= 0) return 'nothing left to use: finish what runs';
   const ratio = burn > 0 ? need / burn : 3;
   if (ratio > 1.2) {
-    const x = Math.min(3, Math.round(ratio * 2) / 2);
+    const x = Math.min(max, Math.round(ratio * 2) / 2);
     return busy ? `behind the pace, but ${busy}: no more agents, let them finish` : `behind the pace: about ${x}x the agents running now (e.g. 2 → ${Math.max(3, Math.round(2 * x))})`;
   }
   if (ratio < 0.8) return `ahead of the pace: fewer agents (about ${Math.max(0.5, Math.round(ratio * 2) / 2)}x)`;
@@ -752,8 +752,19 @@ export function overdriveDeadline(now: number, resets: number, free: FreeReset, 
 
 /** The 5-hour window overdrive may fill: the day job's working hours keep the usual 70%, the rest of the day 90%. */
 export const OVERDRIVE_FIVE_MAX = 90;
+/** The most the agents hint multiplies by in overdrive. */
+export const OVERDRIVE_AGENTS_MAX = 5;
+/**
+ * Christmas to New Year (24 Dec – 1 Jan, local): day work is low (user, 2026-12-24: "Day work during christmas
+ * is low"), so overdrive's five-hour line is the night one all day.
+ */
+export function isHolidayLull(now: number): boolean {
+  const d = new Date(now);
+  return (d.getMonth() === 11 && d.getDate() >= 24) || (d.getMonth() === 0 && d.getDate() === 1);
+}
+
 export function overdriveFiveMax(now: number): number {
-  return workMs(now, now + 60_000) > 0 ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
+  return workMs(now, now + 60_000) > 0 && !isHolidayLull(now) ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
 }
 
 function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefined, reserve: number, now: number, samples: LimitSample[], cpu: number | undefined, free: FreeReset): Headroom {
@@ -774,8 +785,9 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
     `~${spare.toFixed(1)}%${u(spare)} to use in ${hours.toFixed(1)} h, by ${by.why} ${new Date(by.at).toLocaleString()}: need ${need.toFixed(1)}%/h${u(need)}`,
     `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h${u(burn)}`}`,
     `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
-    `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? ', outside working hours' : ''})`,
-    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu)}`,
+    `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
+    // Overdrive goes all in (user, 2026-12-24: "do an insane ramp up for burning"): up to 5x the agents.
+    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX)}`,
   ];
   return { level, spare, reserve, burn, target: need, line: `LEVEL: ${level} (${why.join('; ')})` };
 }
