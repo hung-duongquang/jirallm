@@ -21,6 +21,11 @@ import { runOnBattery, TASK_NAME } from './watchTask.js';
 import { dismissUri, extensionAvailable, focusUri, handleUri, installExtension, ticketHandleUri } from '../../lib/vscodeExtension.js';
 import { tagHandlers, type TagHandler } from './who.js';
 
+/** `jirallm resume --last` once, this long after the watch started (sessions left closed by a reboot). */
+const RESTORE_AFTER_MS = 3 * 60_000;
+const WATCH_STARTED_AT = Date.now();
+let restoredAfterStart = false;
+
 export type WatchOptions = {
   org?: string;
   outputDir?: string;
@@ -1526,6 +1531,20 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     if (opts.autoReopen && !opts.dryRun) {
       try {
         const { autoReopenSessions, nudgeIdleProjects } = await import('./autoReopen.js');
+        // After a reboot the sessions open at the shutdown came back only through VS Code's folder-open tasks; when
+        // VS Code did not open the folder, they stayed closed (2026-12-24 21:00: 13 of 20 left closed). A few minutes
+        // after the watch starts (the folder tasks go first), `jirallm resume --last` runs once by itself.
+        if (!restoredAfterStart && Date.now() - WATCH_STARTED_AT >= RESTORE_AFTER_MS) {
+          restoredAfterStart = true;
+          const { runResume } = await import('./resume.js');
+          const log = console.log;
+          console.log = (...a: unknown[]) => log(`${stamp} restore after start: ${a.join(' ')}`);
+          try {
+            await runResume(undefined, { last: true });
+          } finally {
+            console.log = log;
+          }
+        }
         for (const line of autoReopenSessions(outputDir)) console.log(`${stamp} auto-reopen: ${line}`);
         for (const line of nudgeIdleProjects(outputDir)) console.log(`${stamp} auto-reopen: ${line}`);
       } catch (err) {
