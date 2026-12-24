@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // These tests pace the week over all its hours; the working-hours pace has its own test.
 process.env.JIRALLM_WORK_HOURS = '0-24';
-import { agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { overdriveDeadline, agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -198,7 +198,7 @@ describe('account limits', () => {
     const r = headroom(l.folder, o);
     expect(r.level).toBe('overdrive');
     expect(r.line).toMatch(/counts as ramp/);
-    expect(r.line).toMatch(/~6\.0% .* in 8\.0 h: need 0\.8%\/h/);
+    expect(r.line).toMatch(/~6\.0% .* in 8\.0 h, by the weekly reset .*: need 0\.8%\/h/);
     expect(r.line).toMatch(/stop line 99%/);
     expect(gate(l.folder, o).over).toBe(false);
     // Near the 5-hour limit: back to the gate's hold.
@@ -207,9 +207,12 @@ describe('account limits', () => {
     // At the stop line: hold.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 99.5)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('hold');
-    // A free reset used after it was switched on ends it, and so does the reset.
+    // An unused free reset inside the week: pace to use it all 45 min before it expires (4 h from now).
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92), at(NOW, 93)].join('\n') + '\n');
-    expect(headroom(l.folder, { ...o, freeReset: { usedAt: new Date(NOW + 1000).toISOString() } }).level).toBe('hold');
+    const f = headroom(l.folder, { ...o, freeReset: { by: new Date(NOW + 4.75 * H).toISOString() } });
+    expect(f.line).toMatch(/in 4\.0 h, by pressing the free reset/);
+    // A used free reset leaves overdrive on.
+    expect(headroom(l.folder, { ...o, freeReset: { usedAt: new Date(NOW + 1000).toISOString() } }).level).toBe('overdrive');
     setOverdrive(false, { file: l.file });
     expect(headroom(l.folder, o).level).toBe('hold');
   });
@@ -231,6 +234,16 @@ describe('account limits', () => {
     // Off for that folder: the scoped overdrive is gone.
     expect(setOverdrive(false, { file: l.file, folder: l.folder })).toBeUndefined();
     expect(headroom(l.folder, o).level).toBe('hold');
+  });
+
+  it('paces overdrive to the first of the free reset, the promotion end and the weekly reset', () => {
+    const now = Date.parse('2026-12-24T00:30:00Z');
+    const resets = Date.parse('2026-12-30T22:00:00Z');
+    const promos = [{ x: 2, from: '2026-12-21T19:00:00Z', until: '2027-01-04T00:00:00Z' }];
+    expect(overdriveDeadline(now, resets, { by: '2026-12-25T07:59:00Z' }, promos).at).toBe(Date.parse('2026-12-25T07:14:00Z'));
+    expect(overdriveDeadline(now, resets, { by: '2026-12-25T07:59:00Z', usedAt: '2026-12-25T07:00:00Z' }, promos).why).toBe('the weekly reset');
+    const next = Date.parse('2026-12-31T00:00:00Z');
+    expect(overdriveDeadline(next, Date.parse('2027-01-06T22:00:00Z'), {}, promos).why).toMatch(/end of the 2x promotion/);
   });
 
   it('suggests agents by the pace and the computer\'s load', () => {

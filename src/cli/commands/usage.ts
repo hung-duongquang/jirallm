@@ -383,13 +383,13 @@ export function paceAllowance(s: LimitSample, now = Date.now()): number | undefi
 }
 
 /** Why the account's limits hold a side project now ('' = go ahead), and one line on where they stand. */
-export function paceCheck(s: LimitSample, now = Date.now(), overdriveStop?: number): { over: string; line: string } {
+export function paceCheck(s: LimitSample, now = Date.now(), overdriveStop?: number, fiveMax = FIVE_HOUR_MAX): { over: string; line: string } {
   const pace = paceAllowance(s, now);
   // In the user's overdrive the stop line replaces the pace: it may lie past it (see overdriveStop).
   const allowed = overdriveStop ?? pace;
   const over: string[] = [];
   if (typeof s.week === 'number' && allowed !== undefined && s.week > allowed) over.push(`week ${s.week.toFixed(0)}% used > ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : 'overdrive stop line'}`);
-  if (typeof s.five === 'number' && s.five >= FIVE_HOUR_MAX) over.push(`5-hour window ${s.five.toFixed(0)}% ≥ ${FIVE_HOUR_MAX}%`);
+  if (typeof s.five === 'number' && s.five >= fiveMax) over.push(`5-hour window ${s.five.toFixed(0)}% ≥ ${fiveMax}%`);
   const resets = s.weekResets ? `, resets ${new Date(s.weekResets).toLocaleString()}` : '';
   const line = `week ${typeof s.week === 'number' ? `${s.week.toFixed(0)}%` : '?'}${allowed !== undefined ? ` of ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : `overdrive stop line (pace ${pace?.toFixed(0) ?? '?'}%)`}` : ''}${resets}; 5-hour ${typeof s.five === 'number' ? `${s.five.toFixed(0)}%` : '?'}`;
   return { over: over.join('; '), line };
@@ -523,7 +523,8 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
     parts.push(`today ${of(r.today, day)}, 7 days ${of(r.week, week)}${sample ? ' (token counts only: the account limits below decide)' : ''}`);
   }
   if (sample) {
-    const p = paceCheck(sample, now, overdriveStopFor(folder, now, sample, opts));
+    const stop = overdriveStopFor(folder, now, sample, opts);
+    const p = paceCheck(sample, now, stop, stop === undefined ? undefined : overdriveFiveMax(now));
     if (p.over) over.push(p.over);
     parts.push(`limits: ${p.line}`);
   }
@@ -607,7 +608,9 @@ export function freeResetReminder(now: number, opts: { file?: string; limits?: s
   if (now >= by) return undefined;
   const last = readLimitSamples(opts.limits).at(-1);
   const live = last && (!last.weekResets || Date.parse(last.weekResets) > now);
-  const blocking = live && ((last.five ?? 0) >= 90 || (last.week ?? 0) >= 90);
+  // In overdrive the week is meant to fill up before the press: only the stop line counts (2026-12-24 plan).
+  const od = live && activeOverdrive(now, readBudgets(), last);
+  const blocking = live && (od ? (last.week ?? 0) >= OVERDRIVE_WEEK_MAX - 2 : (last.five ?? 0) >= 90 || (last.week ?? 0) >= 90);
   const due = now >= by - (FREE_RESET_MARGIN_MIN + 30) * 60_000;
   const since = r.remindedAt ? now - Date.parse(r.remindedAt) : Infinity;
   if (!(due && since > 2 * 3600_000) && !(blocking && since > 5 * 3600_000)) return undefined;
@@ -686,8 +689,8 @@ export function activeOverdrive(now: number, b: Budgets, sample?: LimitSample, f
   const until = Date.parse(o.until);
   if (!(now < until)) return undefined;
   if (sample?.weekResets && Math.abs(Date.parse(sample.weekResets) - until) > 3600_000) return undefined;
-  const used = (freeReset ?? readFreeReset()).usedAt;
-  if (used && Date.parse(used) > Date.parse(o.setAt)) return undefined;
+  // The free reset no longer ends it (2026-12-24 plan): the week starts over and overdrive paces the new room.
+  void freeReset;
   return o;
 }
 
@@ -735,23 +738,43 @@ export function agentAdvice(need: number, burn: number | undefined, cpu: number 
   return busy ? `on pace, ${busy}: keep the agents, add none` : 'on pace: keep the agents running now';
 }
 
-function overdriveHeadroom(sample: LimitSample, a: AutoCaps, reserve: number, now: number, samples: LimitSample[], cpu?: number): Headroom {
+/**
+ * When overdrive should have used the week up: the first of the free reset (an unused one, 45 min before it
+ * expires: pressing it then clears what was used), the end of a promotion (usage after it counts double),
+ * and the weekly reset (2026-12-24 plan: "use all of it").
+ */
+export function overdriveDeadline(now: number, resets: number, free: FreeReset, promos = PROMOS): { at: number; why: string } {
+  const cands: { at: number; why: string }[] = [{ at: resets, why: 'the weekly reset' }];
+  if (free.by && !free.usedAt) cands.push({ at: Date.parse(free.by) - FREE_RESET_MARGIN_MIN * 60_000, why: 'pressing the free reset (it clears what the week used)' });
+  for (const p of promos) if (now >= Date.parse(p.from) && now < Date.parse(p.until)) cands.push({ at: Date.parse(p.until), why: `the end of the ${p.x}x promotion (usage after it counts ${p.x}x as much)` });
+  return cands.filter((c) => c.at > now && c.at <= resets).sort((x, y) => x.at - y.at)[0] ?? cands[0];
+}
+
+/** The 5-hour window overdrive may fill: the day job's working hours keep the usual 70%, the rest of the day 90%. */
+export const OVERDRIVE_FIVE_MAX = 90;
+export function overdriveFiveMax(now: number): number {
+  return workMs(now, now + 60_000) > 0 ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
+}
+
+function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefined, reserve: number, now: number, samples: LimitSample[], cpu: number | undefined, free: FreeReset): Headroom {
   const resets = Date.parse(sample.weekResets!);
   const stop = overdriveStop(reserve);
   const spare = stop - sample.week!;
-  const hours = Math.max(0.25, (resets - now) / 3600_000);
+  const by = overdriveDeadline(now, resets, free);
+  const hours = Math.max(0.25, (by.at - now) / 3600_000);
   const need = Math.max(0, spare) / hours;
   const burn = burnRate(samples, sample, now);
   const five = sample.five ?? 0;
+  const fiveMax = overdriveFiveMax(now);
   const pace = paceAllowance(sample, now);
-  const level = spare > 0 && five < FIVE_HOUR_MAX ? 'overdrive' : 'normal';
-  const u = (pct: number) => fmtUnits(Math.max(0, pct) * a.unitsPerPercent);
+  const level = spare > 0 && five < fiveMax ? 'overdrive' : 'normal';
+  const u = (pct: number) => (unitsPerPercent ? ` (≈ ${fmtUnits(Math.max(0, pct) * unitsPerPercent)})` : '');
   const why = [
     `counts as ramp; switched on by the user until the reset ${new Date(resets).toLocaleString()}`,
-    `~${spare.toFixed(1)}% (≈ ${u(spare)} units) to use in ${hours.toFixed(1)} h: need ${need.toFixed(1)}%/h (≈ ${u(need)}/h)`,
-    `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h (≈ ${u(burn)}/h)`}`,
+    `~${spare.toFixed(1)}%${u(spare)} to use in ${hours.toFixed(1)} h, by ${by.why} ${new Date(by.at).toLocaleString()}: need ${need.toFixed(1)}%/h${u(need)}`,
+    `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h${u(burn)}`}`,
     `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
-    `5-hour ${five.toFixed(0)}% (normal from ${FIVE_HOUR_MAX}%)`,
+    `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? ', outside working hours' : ''})`,
     `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu)}`,
   ];
   return { level, spare, reserve, burn, target: need, line: `LEVEL: ${level} (${why.join('; ')})` };
@@ -779,12 +802,17 @@ export function headroom(
   const sample = freshSample(now, opts.limits);
   if (!sample || typeof sample.week !== 'number' || !sample.weekResets) return { level: 'normal', line: 'LEVEL: normal (no recent reading of the account limits)' };
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
-  if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
   const w = opts.factor ?? workloadFactor(now, opts.workload);
   const resets = Date.parse(sample.weekResets);
+  // The user's overdrive goes before everything else, the free window included. A new week has too few
+  // recorded limits for auto caps (2026-12-24 07:30: week 0%, LEVEL normal): overdrive goes on without them.
+  const b = readBudgets(opts.file);
+  if (activeOverdrive(now, b, sample, opts.freeReset, folder)) {
+    const reserve = a ? dayJobReserve(a, now, resets, w.factor) : 0;
+    return overdriveHeadroom(sample, a?.unitsPerPercent ?? b.unitsPerPercent, reserve, now, readLimitSamples(opts.limits), opts.cpu, opts.freeReset ?? readFreeReset());
+  }
+  if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
   const reserve = dayJobReserve(a, now, resets, w.factor);
-  // The user's overdrive goes before everything else, the free window included.
-  if (activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return overdriveHeadroom(sample, a, reserve, now, readLimitSamples(opts.limits), opts.cpu);
   const free = freeWindowEnd(sample, now, opts.freeReset);
   if (free !== undefined) {
     const five = sample.five ?? 0;
