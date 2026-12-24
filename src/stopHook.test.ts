@@ -243,7 +243,7 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     if (process.platform === 'win32') writeFileSync(path.join(bin, 'jirallm.cmd'), `@echo %* >> "${out}"\r\n`);
     else writeFileSync(path.join(bin, 'jirallm'), `#!/bin/sh\necho "$@" >> "${out}"\n`, { mode: 0o755 });
     const sys = process.env.SystemRoot ? `${path.join(process.env.SystemRoot, 'System32')}${path.delimiter}` : '/bin:/usr/bin:';
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH' && k !== 'JIRALLM_HANDOFF_TOKENS')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: ws, PATH: `${bin}${path.delimiter}${sys}` };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH' && k !== 'JIRALLM_HANDOFF_TOKENS')), TEMP: temp, TMP: temp, TMPDIR: temp, HOME: root, USERPROFILE: root, CLAUDE_PROJECT_DIR: ws, PATH: `${bin}${path.delimiter}${sys}` };
     const stop = (reply: string, tokens: number, active = false) => {
       const transcript = path.join(root, 't.jsonl');
       writeFileSync(transcript, [{ type: 'user', message: { content: 'go on' } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }], usage: { input_tokens: 2, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0 } } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
@@ -253,7 +253,7 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
       for (let i = 0; i < 15 && !existsSync(out); i++) spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},100)']);
       return existsSync(out) ? readFileSync(out, 'utf8') : '';
     };
-    return { folder, sessions, stop, called };
+    return { root, folder, sessions, stop, called };
   }
 
   it('asks for the handoff note past the size, then starts the new session once HANDOFF.md is written', () => {
@@ -276,6 +276,13 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     expect(stop('Published the article.', 90_000)).toBe('');
     expect(stop('Shall I post it on Reddit too?', 180_000)).toBe('');
     rmSync(path.join(sessions, 's1.project'));
+    expect(stop('Published the article.', 180_000)).toBe('');
+  }, 90_000);
+
+  it('does not hand off while overdrive is on: compaction carries the session on', () => {
+    const { root, stop } = setup();
+    mkdirSync(path.join(root, '.config', 'jirallm'), { recursive: true });
+    writeFileSync(path.join(root, '.config', 'jirallm', 'budgets.json'), JSON.stringify({ caps: {}, overdrive: { until: new Date(Date.now() + 3600_000).toISOString(), setAt: new Date().toISOString() } }));
     expect(stop('Published the article.', 180_000)).toBe('');
   }, 90_000);
 

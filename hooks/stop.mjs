@@ -308,6 +308,23 @@ function noteQuestion(started = '', pending = []) {
 const HANDOFF_TOKENS = Number(process.env.JIRALLM_HANDOFF_TOKENS ?? 150_000);
 const HANDOFF_RETRY_MS = 2 * 3600_000;
 
+/**
+ * Whether overdrive (`jirallm pin --overdrive`) is on for this folder: then saving tokens is not the aim, and a
+ * handoff only costs a quiet gap and the session's timers; Claude Code's own compaction carries the session on
+ * (2026-12-24 night: side-income handed off every 15-25 minutes while the user wanted the week used up).
+ */
+export function overdriveOn(cwd, file = path.join(os.homedir(), '.config', 'jirallm', 'budgets.json'), now = Date.now()) {
+  try {
+    const o = JSON.parse(readFileSync(file, 'utf8')).overdrive;
+    if (!o || !(now < Date.parse(o.until))) return false;
+    if (!Array.isArray(o.folders)) return true;
+    const key = path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
+    return o.folders.includes(key);
+  } catch {
+    return false;
+  }
+}
+
 /** The context of the last model call: what the next one re-reads. */
 export function contextTokens(entries) {
   for (let i = entries.length - 1; i >= 0; i--) {
@@ -378,7 +395,7 @@ function askHandoff(id, entries, pending) {
   if (!existsSync(path.join(sessionsDir, `${id}.project`)) || existsSync(path.join(sessionsDir, `${id}.handedoff`))) return false;
   const cwd = projectCwd();
   const tokens = contextTokens(entries);
-  if (!cwd || tokens < HANDOFF_TOKENS) return false;
+  if (!cwd || tokens < HANDOFF_TOKENS || overdriveOn(cwd)) return false;
   const ask = path.join(sessionsDir, `${id}.handoff`);
   try {
     if (Date.now() - Date.parse(readFileSync(ask, 'utf8')) < HANDOFF_RETRY_MS) return false;
