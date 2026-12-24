@@ -278,4 +278,12 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     rmSync(path.join(sessions, 's1.project'));
     expect(stop('Published the article.', 180_000)).toBe('');
   }, 90_000);
+
+  it('takes a question left for a colleague by name as theirs, and clears on "when <name> answers"', () => {
+    // Started by a change report, as in #c917: the question is Trung's, so nothing is recorded.
+    expect(run('Trang answered half of it.\n\nOnly the booking period is left for Trung: is it OK that the merged entry uses the sales journal and its period?\n\nNo new draft is needed.', '<task-notification> x')).toBeUndefined();
+    // A pending question is settled by "when Trung answers, I'll tell you" in a change-report turn.
+    expect(run("When Trung answers, I'll tell you whether the ticket needs a change.", '<task-notification> x', 'is it OK?')).toBeUndefined();
+    expect(run('When you answer, I go on.', '<task-notification> x', 'is it OK?')).toBe('is it OK?');
+  });
 });
