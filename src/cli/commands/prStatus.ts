@@ -343,7 +343,9 @@ export function toastXml(title: string, lines: string[], url?: string, actions: 
  * open their link (a vscode:// link starts a jirallm command in VS Code).
  */
 export function toast(title: string, lines: string[], url?: string, actions: { label: string; url: string }[] = []): void {
-  if (process.platform !== 'win32') return;
+  // Off by default (user, 2026-12-24: "the slack notify and jirallm ui is enough windows notify is too much"):
+  // the Slack To-do reminders and `jirallm ui` carry the same news. JIRALLM_TOASTS=1 turns them back on.
+  if (process.platform !== 'win32' || !/^(1|on|true|yes)$/i.test(process.env.JIRALLM_TOASTS ?? '')) return;
   const xml = toastXml(title, lines, url, actions);
   const script = [
     '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
