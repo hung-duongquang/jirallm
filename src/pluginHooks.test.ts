@@ -155,6 +155,16 @@ describe('prompt hook', () => {
     expect(titleOf(promptHook(env, 'third').stdout)).toBeUndefined();
   });
 
+  it('takes nothing over when the user talks about a session they started on the link', () => {
+    const { sessions, env } = workspace();
+    writeFileSync(path.join(sessions, 's2.monitor'), String(process.pid));
+    writeFileSync(path.join(sessions, 's2.follow'), 'slack/c1-1700000000000001');
+    promptHook(env, 'I created a claude session to handle https://ws.slack.com/archives/C1/p1700000000000001 then I add a 🔕 icon. Check if the behavior is correct.');
+    promptHook(env, 'also the session stopped at https://ws.slack.com/archives/C1/p1700000000000001 so another bug');
+    expect(existsSync(path.join(sessions, 's1.follow'))).toBe(false);
+    expect(readFileSync(path.join(sessions, 's2.follow'), 'utf8')).toBe('slack/c1-1700000000000001');
+  });
+
   it('takes no ticket over when the user talks about reaching the session that has it', () => {
     const { sessions, env } = workspace();
     writeFileSync(path.join(sessions, 's2.monitor'), String(process.pid));

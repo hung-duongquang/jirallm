@@ -144,10 +144,12 @@ const SLACK_FILE = /https:\/\/[\w-]+\.slack\.com\/files\/[A-Z0-9]+\/F[A-Z0-9]+[^
  * that took the thread from the session working on it, the one the user was looking for. Also talk about
  * reaching a session ("still cannot focus on vscode. I found ZOD-4455 manually", a "#2c22" tag): that
  * moved ZOD-4455 away from the session the user had just found (2026-12-10). Also talk about a session
- * asking ("ZOD-4455 just asked me but I don't see it in the ui"): same day, same takeover.
+ * asking ("ZOD-4455 just asked me but I don't see it in the ui"): same day, same takeover. Also talk about a
+ * session the user started or that stopped ("I created a claude session to handle <link> … check if the behavior
+ * is correct", "the session stopped at …"): the jirallm session took the thread and the new one gave up (2026-12-24).
  */
 const ELSEWHERE =
-  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|\b(?:asked|asks|asking)\s+me\b|\b(?:in|on)\s+the\s+(?:jirallm\s+)?ui\b|\bstatus\s*line\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+  /\b(?:another|other|a new|new|separate|different)\s+(?:claude\s+)?(?:session|chat|conversation)\b|\bsession\s+(?:khác|khac|nào|nao)\b|\b(?:which|what)\s+(?:claude\s+)?(?:session|chat|claude)\b|\bwho(?:'s|\s+is)\s+(?:working|handling)\b|\b(?:terminal|navigate|focus(?:ed)?|manually)\b|\b(?:asked|asks|asking)\s+me\b|\b(?:in|on)\s+the\s+(?:jirallm\s+)?ui\b|\bstatus\s*line\b|\b(?:a|the|my|that|its)\s+claude\s+sessions?\b|\b(?:created|started|opened|made)\s+(?:a\s+|the\s+)?(?:claude\s+)?session\b|\bthe\s+session\s+(?:stopped|stops|said|says|has|is|was)\b|(?:^|\s)#[0-9a-f]{4}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
 /** The first prompt of a session jirallm started on a Slack tag (slackTags.ts handlePrompt). */
 const JIRALLM_HANDLE = /^[^\n]* tagged me in [^\n]*: https:\/\/[^\n]*\nThe thread is exported at [^\n]*\/thread\.md\. Read it/;
