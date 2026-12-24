@@ -132,7 +132,9 @@ export function asksText(sessions: SessionOverview[]): string {
 }
 
 export function runAsks(opts: { outputDir?: string }): void {
-  console.log(asksText([...claudeSessions(path.resolve(opts.outputDir ?? 'jira-export')), ...otherFolderAsks()]));
+  const here = claudeSessions(path.resolve(opts.outputDir ?? 'jira-export'));
+  // A side-project session the workspace lists already must not come twice (#f827, 2026-12-24).
+  console.log(asksText([...here, ...otherFolderAsks(undefined, new Set(here.map((x) => x.id)))]));
 }
 
 /**

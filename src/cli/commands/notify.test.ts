@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { completePhone, phoneText, remindPhone, runNotify, splitNotice, type PhoneClient } from './notify.js';
@@ -99,5 +99,9 @@ describe('sweepPhone', () => {
     const out = await sweepPhone({ openLaterReminders: async () => items, completeLater: async (id) => void done.push(id) }, dir, now);
     expect(out).toEqual(['Stale']);
     expect(done).toEqual(['Stale']);
+    // A handed-off session's question no longer holds its reminder, and its file goes.
+    writeFileSync(path.join(dir, 'a.handedoff'), '');
+    expect(await sweepPhone({ openLaterReminders: async () => items, completeLater: async () => {} }, dir, now)).toEqual(['Stale', 'Held']);
+    expect(existsSync(path.join(dir, 'a.asks'))).toBe(false);
   });
 });

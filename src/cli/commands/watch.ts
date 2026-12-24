@@ -342,7 +342,14 @@ type PrsState = {
   prs: Record<string, PrSnapshot>;
   /** PRs that merged or closed (number → state), for dropping them from the sessions' follows. */
   finished?: Record<string, string>;
+  /**
+   * Open PRs no running session follows any more, as last seen (with when they were parked): a session that
+   * follows one again compares with this, not with nothing. Without it the reopened review prep of #3774 was
+   * told "2 repl(ies) to my review" again two days after it handled them (2026-12-24). Kept PARK_DAYS.
+   */
+  parked?: Record<string, PrSnapshot & { parkedAt?: string }>;
 };
+const PARK_DAYS = 14;
 
 /** Ticket statuses past "a PR merged": no reminder to move the ticket on. */
 const DONE_STATUS = /resolved|done|closed|released|gesloten|afgerond|opgeleverd/i;
@@ -388,6 +395,8 @@ export function prChanges(
   // run, which reports only news, instead of failing every later watch run.
   const stored = readJsonFile<PrsState | Record<string, PrSnapshot>>(file);
   const state: PrsState = stored && 'prs' in stored ? stored as PrsState : { prs: (stored ?? {}) as Record<string, PrSnapshot> };
+  const parkedAt = (p: { parkedAt?: string }) => Date.parse(p.parkedAt ?? '') || 0;
+  const parked = Object.fromEntries(Object.entries(state.parked ?? {}).filter(([, p]) => Date.now() - parkedAt(p) < PARK_DAYS * 86_400_000));
   const prev = state.prs;
   const cwd = path.resolve(repo);
   const firstLine = ghError;
@@ -417,7 +426,9 @@ export function prChanges(
     }
     for (const [n, old] of Object.entries(prev)) if (followedFailed && !mineSet.has(Number(n))) next[n] = old;
     for (const { number: n, sig } of [...mine, ...followed]) {
-      const old = prev[n];
+      const wasParked = parked[n];
+      delete parked[n];
+      const old = prev[n] ?? (wasParked && (({ parkedAt: _, ...p }) => p)(wasParked));
       if (old && old.sig === sig && notified.prs && !notified.prs.includes(n)) {
         next[n] = old;
         continue;
@@ -436,8 +447,12 @@ export function prChanges(
       if (next[n]) continue;
       let pr = 'closed';
       try { pr = (JSON.parse(gh(cwd, ['pr', 'view', n, '--json', 'state'])) as { state: string }).state.toLowerCase(); } catch { /* keep "closed" */ }
-      // Someone else's PR that no running session follows any more: still open, nothing to report.
-      if (pr === 'open') continue;
+      // Someone else's PR that no running session follows any more: still open, nothing to report; parked
+      // so that a session following it again only hears what is new.
+      if (pr === 'open') {
+        parked[n] = { ...old, parkedAt: new Date().toISOString() };
+        continue;
+      }
       finished[n] = pr;
       changes.push({ line: `PR #${n}${old.key ? ` (${old.key})` : ''}: ${pr}${pr === 'merged' ? mergedTicketHint(outputDir, old.key) : ''}`, url: old.url });
     }
@@ -447,7 +462,7 @@ export function prChanges(
   }
   if (!dryRun) {
     mkdirSync(outputDir, { recursive: true });
-    writeFileAtomic(file, JSON.stringify({ meta, prs: next, finished } satisfies PrsState, null, 1));
+    writeFileAtomic(file, JSON.stringify({ meta, prs: next, finished, parked } satisfies PrsState, null, 1));
   }
   return changes;
 }

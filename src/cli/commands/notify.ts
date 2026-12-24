@@ -2,7 +2,7 @@
 // shows it like a Slack mention. Claude's own PushNotification reaches the phone (Remote Control);
 // the agent guide has a session send both, once when it picks the request up and once when it is done.
 // With --session, the toast's "Go to session" brings that session's VS Code terminal to the front.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, focusUri, installExtension } from '../../lib/vscodeExtension.js';
@@ -89,6 +89,13 @@ export async function sweepPhone(
   try {
     for (const f of readdirSync(sessionsDir)) {
       if (!f.endsWith('.asks')) continue;
+      // A handed-off session's question is settled: its successor asks again if it still matters. #b24c and
+      // #969d kept two side-income questions each in the To-do list a day after their handoff (2026-12-24).
+      const id = f.slice(0, -'.asks'.length);
+      if (existsSync(path.join(sessionsDir, `${id}.handedoff`))) {
+        rmSync(path.join(sessionsDir, f), { force: true });
+        continue;
+      }
       for (const p of readAsks(path.join(sessionsDir, f))?.phone ?? []) held.add(p);
     }
   } catch {

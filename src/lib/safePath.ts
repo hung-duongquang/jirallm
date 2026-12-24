@@ -198,7 +198,18 @@ export function writeFileAtomic(path: string, content: string): void {
   const tmp = tempPathIn(dirname(path));
   try {
     writeFileSync(tmp, content, { encoding: 'utf-8', flag: 'wx' });
-    renameSync(tmp, path);
+    // Windows refuses the rename while another process has the target open for a moment (a monitor reading
+    // it): .repo-prs.json failed this way all evening on 2026-12-23, and the lost snapshot re-sent old news.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, path);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (attempt >= 8 || !(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+      }
+    }
   } catch (error) {
     removeEntry(tmp);
     throw error;

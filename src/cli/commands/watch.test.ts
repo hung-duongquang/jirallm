@@ -189,6 +189,10 @@ describe('prChanges for PRs a running session reviews', () => {
     expect(prChanges('.', dir, false, fakeGh({ 9: 'MERGED' }).gh, { keys: [], prs: [] }).map((c) => c.line)).toEqual(['PR #9: merged']);
     // Kept as finished, so the sessions that followed it drop it later.
     expect(JSON.parse(readFileSync(path.join(dir, '.prs.json'), 'utf8')).finished).toEqual({ 9: 'merged' });
+    // #8 is parked as last seen: a session that follows it again compares with that, not with nothing.
+    expect(Object.keys(JSON.parse(readFileSync(path.join(dir, '.prs.json'), 'utf8')).parked)).toEqual(['8']);
+    expect(prChanges('.', dir, false, fakeGh().gh, { keys: ['ZOD-2'], prs: [] })).toEqual([]);
+    expect(JSON.parse(readFileSync(path.join(dir, '.prs.json'), 'utf8')).parked).toEqual({});
   });
 
   it("checks my PRs even when GitHub fails on others' PRs, which keep their state", () => {
