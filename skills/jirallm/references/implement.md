@@ -3,6 +3,7 @@
 ## Implementing a ticket
 
 After exporting the ticket (or `start`), and before writing code:
+0. Run `jirallm workflow`. When it names an implement skill, load it from the team's AI toolkit yourself, unasked (as a listed skill, else with `get_skill`), and follow its checklist and evidence rules alongside the steps below.
 1. (Slack, optional) `jirallm slack:search "<key> OR <parent key>" --after <ticket created, YYYY-MM-DD>` and open the threads that look relevant with `jirallm slack <url>`.
 2. Tell the user when a thread decided something the acceptance criteria don't say, or contradicts them, and ask which one wins before building on it.
 3. Implement against the acceptance criteria plus those decisions; name the thread in the PR description when the code follows it.

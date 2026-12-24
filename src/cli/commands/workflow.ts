@@ -8,6 +8,7 @@ import { workflowRawSchema } from '../../lib/configSchema.js';
 import type { RawConfig } from '../../lib/configSchema.js';
 
 export type Workflow = {
+  implement_skill?: string;
   test_skill?: string;
   review_skill?: string;
   ai_test_status?: string;
@@ -16,12 +17,14 @@ export type Workflow = {
   workspace?: string;
 };
 
-export const WORKFLOW_KEYS = ['test_skill', 'review_skill', 'ai_test_status', 'after_ai_test_status', 'after_ai_test_assignee', 'workspace'] as const;
+export const WORKFLOW_KEYS = ['implement_skill', 'test_skill', 'review_skill', 'ai_test_status', 'after_ai_test_status', 'after_ai_test_assignee', 'workspace'] as const;
 
 /** What the agent does with it: one line per configured key. */
 export function describeWorkflow(org: string, w: Workflow): string {
   const lines: string[] = [];
-  const viaSkill = 'through the `get_skill` tool of the team\'s AI toolkit (MCP); load it yourself, unasked, and follow it';
+  // The hosted toolkit (hc-ai) can list its skills as the session's own (`hc-ai:<name>`); the local one only serves get_skill.
+  const viaSkill = 'from the team\'s AI toolkit (MCP): as a skill when the session lists it (e.g. `<server>:<name>`), else through its `get_skill` tool; load it yourself, unasked, and follow it';
+  if (w.implement_skill) lines.push(`- Implementing a ticket: also the skill \`${w.implement_skill}\`, ${viaSkill}; jirallm's steps (export, notes, Slack decisions, worktree, pr-context, pr-status) stay, and where both say how, the team skill's checklist and evidence rules win.`);
   if (w.test_skill) lines.push(`- Testing a ticket: the skill \`${w.test_skill}\`, ${viaSkill}. jirallm's own test steps are the fallback when the tool is missing.`);
   if (w.review_skill) lines.push(`- Reviewing a PR: also the skill \`${w.review_skill}\`, ${viaSkill}; jirallm's review steps (ticket, Slack, settled points, history) stay.`);
   if (w.ai_test_status || w.after_ai_test_status) {

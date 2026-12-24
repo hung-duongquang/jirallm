@@ -2482,7 +2482,7 @@ program
   .command('workflow')
   .description('The team\'s own way of testing and reviewing (its AI toolkit\'s skills, AI-test statuses, AI workspace): print it, or change it with --set')
   .option('--org <name>', 'Organization (default: the only one)')
-  .option('--set <key=value...>', 'Set test_skill, review_skill, ai_test_status, after_ai_test_status, after_ai_test_assignee or workspace; key= removes it')
+  .option('--set <key=value...>', 'Set implement_skill, test_skill, review_skill, ai_test_status, after_ai_test_status, after_ai_test_assignee or workspace; key= removes it')
   .option('--json', 'Print as JSON')
   .addHelpText('after', `
 Kept per org in the jirallm config ([orgs.<org>.workflow]). The test and review flows run this first:
@@ -2491,7 +2491,7 @@ AI toolkit (an MCP server) and follows it; without one, jirallm's own steps appl
 
 Examples:
   $ jirallm workflow
-  $ jirallm workflow --set test_skill=test-with-evidence review_skill=ai-review
+  $ jirallm workflow --set implement_skill=build-with-evidence test_skill=test-with-evidence review_skill=ai-review
   $ jirallm workflow --set "ai_test_status=Waiting for AI test" after_ai_test_status=Beoordeling workspace=../team-ai-workspace
 `)
   .action((opts: WorkflowOptions) => {

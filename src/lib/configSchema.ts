@@ -80,6 +80,7 @@ const exportRawSchema = z
  */
 export const workflowRawSchema = z
   .object({
+    implement_skill: z.string().min(1).optional(),
     test_skill: z.string().min(1).optional(),
     review_skill: z.string().min(1).optional(),
     ai_test_status: z.string().min(1).optional(),
