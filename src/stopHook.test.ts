@@ -288,5 +288,7 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     // A draft still to be written is nothing for the user yet.
     expect(run("Checking the code first.\n\nAfter that I'll put a short message for Trung and Trang in your Drafts", 'go')).toBeUndefined();
     expect(run('The reply is saved in your Slack Drafts, unsent.', 'go')).toBeDefined();
+    // Another session's draft, reported here: that session waits on it.
+    expect(run("What's left is real: #c917 has since put a reply to Trang in your Slack Drafts, unsent.", 'go')).toBeUndefined();
   });
 });

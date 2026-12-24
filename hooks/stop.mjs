@@ -156,7 +156,10 @@ export function questionOf(reply) {
   // project session waited on it, no notice).
   // A draft Claude is still to write ("After that I'll put a short message for Trung and Trang in your Drafts") is
   // nothing for the user yet (2026-12-24, #c917).
-  const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r) && !/\b(?:I'll|I will|I'm going to|I am going to|I'd)\s+(?:\w+\s+)?(?:put|save|add|leave|write|draft|place|drop)\b/i.test(r));
+  const found = all.match(request)?.filter((r) => !/\b(?:said|says|wrote|asked|asks|told)\b/i.test(r) && !/\b(?:I'll|I will|I'm going to|I am going to|I'd)\s+(?:\w+\s+)?(?:put|save|add|leave|write|draft|place|drop)\b/i.test(r)
+      // Another session's draft, reported ("#c917 has since put a reply to Trang in your Slack Drafts, unsent"): that
+      // session waits on it, this one does not (2026-12-24, the jirallm session).
+      && !/(?:^|\s)#(?=[0-9]*[a-f])[0-9a-f]{4}\b|\b(?:the|that|another|other) session\b/i.test(r));
   return found ? found.at(-1).replace(/RUNCMD(\d+)/g, (_, i) => commands[Number(i)]).trim() : '';
 }
 
