@@ -346,9 +346,9 @@ describe('overdrive over Christmas', () => {
     expect(overdriveFiveMax(new Date(2027, 0, 5, 10).getTime())).toBe(70);
     expect(overdriveFiveMax(new Date(2027, 0, 5, 23).getTime())).toBe(98);
     expect(overdriveFiveMax(new Date(2027, 0, 5, 20).getTime())).toBe(90);
-    expect(agentAdvice(4, 0.8, 0, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x/);
+    expect(agentAdvice(4, 0.8, 0, OVERDRIVE_AGENTS_MAX, new Date(2026, 11, 24, 23).getTime())).toMatch(/keep at least 8 agents running at once.*about 5x/);
     expect(agentAdvice(4, 0.8, 0)).toMatch(/about 3x/);
-    expect(agentAdvice(4, 0.8, 0.9, OVERDRIVE_AGENTS_MAX)).toMatch(/about 5x.*agents that write, research or review are fine/);
+    expect(agentAdvice(4, 0.8, 0.9, OVERDRIVE_AGENTS_MAX)).toMatch(/at least \d agents.*agents that write, research or review are fine/);
     expect(agentAdvice(4, 0.8, 0.9)).toMatch(/no more agents/);
     process.env.JIRALLM_WORK_HOURS = was;
   });

@@ -725,12 +725,15 @@ export function cpuBusy(ms = 400): number | undefined {
 }
 
 /** How many agents to run, against the ones running now: more when behind the pace, fewer when ahead or the computer is busy. */
-export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined, max = 3): string {
+/** Overdrive behind pace: how many agents at once, as a number (a "2x" read as "the six I already run" changed nothing, 2026-12-24). */
+export const overdriveAgents = (now: number) => (workMs(now, now + 60_000) > 0 && !isHolidayLull(now) ? 6 : 8);
+
+export function agentAdvice(need: number, burn: number | undefined, cpu: number | undefined, max = 3, now = Date.now()): string {
   // Overdrive (max > 3): Claude agents run remotely and barely load this computer, so a busy CPU only rules out
   // local heavy work (2026-12-24: "no more agents, CPU 87%" kept the side project at 0 agents and 1%/h while
   // overdrive needed 3.8%/h).
   if (max > 3 && cpu !== undefined && cpu >= BUSY_CPU) {
-    const plain = agentAdvice(need, burn, undefined, max);
+    const plain = agentAdvice(need, burn, undefined, max, now);
     return `${plain}; computer busy (CPU ${(cpu * 100).toFixed(0)}%): agents that write, research or review are fine, run no Docker or test suites side by side`;
   }
   const busy = cpu !== undefined && cpu >= BUSY_CPU ? `computer busy (CPU ${(cpu * 100).toFixed(0)}%)` : '';
@@ -739,6 +742,7 @@ export function agentAdvice(need: number, burn: number | undefined, cpu: number 
   const ratio = burn > 0 ? need / burn : 3;
   if (ratio > 1.2) {
     const x = Math.min(max, Math.round(ratio * 2) / 2);
+    if (max > 3) return `behind the pace: keep at least ${overdriveAgents(now)} agents running at once, all night and day until the deadline (about ${x}x the burn of the last hour)`;
     return busy ? `behind the pace, but ${busy}: no more agents, let them finish` : `behind the pace: about ${x}x the agents running now (e.g. 2 → ${Math.max(3, Math.round(2 * x))})`;
   }
   if (ratio < 0.8) return `ahead of the pace: fewer agents (about ${Math.max(0.5, Math.round(ratio * 2) / 2)}x)`;
@@ -799,7 +803,7 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
     `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
     // Overdrive goes all in (user, 2026-12-24: "do an insane ramp up for burning"): up to 5x the agents.
     // 2026-12-24: a session started each agent in the foreground and waited, so only one ran at a time.
-    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX)} (in the background, side by side: run_in_background or several Agent calls in one message; a foreground agent blocks the session and runs alone)`,
+    `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX, now)} (in the background, side by side: run_in_background or several Agent calls in one message; a foreground agent blocks the session and runs alone)`,
   ];
   return { level, spare, reserve, burn, target: need, line: `LEVEL: ${level} (${why.join('; ')})` };
 }

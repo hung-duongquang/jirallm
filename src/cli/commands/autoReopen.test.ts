@@ -128,8 +128,8 @@ describe('overdrive nudge', () => {
     const behind = () => ({ level: 'overdrive' as const, line: '', burn: 0.9, target: 3.6 });
     const opened: string[] = [];
     const open = (id: string) => opened.push(id);
-    // Busy 5 minutes ago: left alone.
-    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(5), open })).toEqual([]);
+    // Closed 5 minutes ago (its turn just ended): left alone.
+    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(5, false), open })).toEqual([]);
     // Quiet 20 minutes and running: a notice for the session itself.
     expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(20), open })[0]).toMatch(/^nudging project "Side"/);
     expect(readFileSync(path.join(out, 'CHANGES.md'), 'utf8')).toContain(`- session/s1: overdrive behind pace (last hour 0.9%/h, needs 3.6%/h), quiet 20 min. ${NUDGE_PROMPT}`);

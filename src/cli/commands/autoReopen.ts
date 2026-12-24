@@ -232,7 +232,7 @@ export const NUDGE_QUIET_MS = 10 * 60_000;
 /** The prompt that wakes a pinned project while overdrive is behind pace. */
 export const NUDGE_PROMPT =
   'Overdrive is on and the account is behind its pace. Run `jirallm usage --gate`, then pick the most valuable items from this project\'s own plan and backlog and start them now, ' +
-  'with as many agents as its hint says. Spare budget in overdrive is reason enough to work on parked or deferred items; keep the project\'s own checks. Ask me only what really needs me.';
+  'with as many agents at once as its agents hint says, each in the background (run_in_background, or several Agent calls in one message), starting a new one whenever one finishes. Spare budget in overdrive is reason enough to work on parked or deferred items; keep the project\'s own checks. Ask me only what really needs me.';
 
 /**
  * A pinned project under overdrive that went quiet is woken up (2026-12-24: the side-income session decided
@@ -277,7 +277,9 @@ export function nudgeIdleProjects(
       // The newest started: the handoff chain starts each successor afresh; an older side session of the folder
       // (a one-off task such as a sale listing) is not the project (2026-12-24: the nudge went to "Bike sale listing").
       .sort((a, b) => Number(b.running) - Number(a.running) || startedAt(b.id) - startedAt(a.id) || b.lastActivity.localeCompare(a.lastActivity))[0];
-    if (!mine || now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS) continue;
+    // A running session gets the notice even while busy: busy with one agent at a time was the slow case (2026-12-24
+    // night). Only a closed one waits for its quiet time, so a session ending its turn is not resumed twice.
+    if (!mine || (!mine.running && now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS)) continue;
     const why = `overdrive behind pace (last hour ${h.burn === undefined ? 'no reading' : `${burn.toFixed(1)}%/h`}, needs ${h.target.toFixed(1)}%/h)`;
     if (mine.running) {
       try {
