@@ -18,7 +18,7 @@ import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from '
 import { openJirallmWindow } from './resume.js';
 import { sessionCwd } from './notify.js';
 import { claudeSessions } from './sessions.js';
-import { headroom, overBudget, readBudgets, type Headroom } from './usage.js';
+import { headroom, overBudget, readBudgets, workMs, type Headroom } from './usage.js';
 
 /** News that needs the session to do something (an author push = re-review for a review session); merges and approvals are left out. */
 export const ACTIONABLE = /\bCI failed\b|\bauthor pushed\b|\bawaiting\b|changes requested|CHANGES_REQUESTED|tagged you|\bnew repl(?:y|ies)\b|\bnew message about\b|\bnew comments?\b|\bnew issues?\b/i;
@@ -186,7 +186,9 @@ export function autoReopenSessions(
     held[id] = today;
     return true;
   };
-  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id) && !holds(n.id, n.title, n.cwd));
+  // A review-prep session waits for working hours: its news (an author's push, a comment) keeps until morning.
+  const offHours = workMs(now, now + 60_000) === 0;
+  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id) && !holds(n.id, n.title, n.cwd) && !(offHours && /^Review prep:/.test(n.title)));
   // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
   const withNews = new Set(news.map((n) => n.id));
   for (const id of Object.keys(opened)) if (!withNews.has(id)) delete opened[id];

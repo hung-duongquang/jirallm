@@ -876,6 +876,10 @@ export function accountHeadroom(opts: { now?: number; file?: string } = {}): Hea
 
 /** The level for spare-room review prep: ramp only while the last hour left the side project its share. */
 export function prepLevel(opts: { now?: number; file?: string } = {}): Headroom['level'] {
+  // Review prep is day work: outside working hours only the side project works (user, 2026-12-24 22:00: "The
+  // review prep is working too much this is out of work hour already just the side giggs should be working").
+  const at = opts.now ?? Date.now();
+  if (workMs(at, at + 60_000) === 0) return 'hold';
   const h = accountHeadroom(opts);
   // An account-wide overdrive includes review prep; one for a project alone leaves prep at normal.
   if (h.level === 'overdrive') return activeOverdrive(opts.now ?? Date.now(), readBudgets(opts.file), freshSample(opts.now)) ? 'ramp' : 'normal';

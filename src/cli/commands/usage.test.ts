@@ -353,4 +353,14 @@ describe('overdrive over Christmas', () => {
     process.env.JIRALLM_WORK_HOURS = was;
   });
 });
+
+describe('review prep after hours', () => {
+  it('holds outside working hours', async () => {
+    const { prepLevel } = await import('./usage.js');
+    const was = process.env.JIRALLM_WORK_HOURS;
+    process.env.JIRALLM_WORK_HOURS = '8-17';
+    expect(prepLevel({ now: new Date(2026, 11, 24, 22).getTime(), file: '/nonexistent/budgets.json' })).toBe('hold');
+    process.env.JIRALLM_WORK_HOURS = was;
+  });
+});
 });
