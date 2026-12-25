@@ -377,3 +377,16 @@ describe('overdrivePlanHours', () => {
     expect(overdrivePlanHours(10)).toBe(10);
   });
 });
+
+describe('readLimitSamples after a free reset', () => {
+  it('ignores the old readings idle sessions keep writing after the reset', async () => {
+    const { readLimitSamples } = await import('./usage.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const f = path.join(mkdtempSync(path.join(tmpdir(), 'jl-lim-')), 'l.jsonl');
+    const w = (at: string, week: number) => ({ at, week, weekResets: '2026-12-30T22:00:00.000Z' });
+    writeFileSync(f, [w('2026-12-25T07:50:00Z', 55), w('2026-12-25T08:01:00Z', 59), w('2026-12-25T08:02:00Z', 1), w('2026-12-25T08:10:00Z', 60), w('2026-12-25T08:15:00Z', 2)].map((x) => JSON.stringify(x)).join('\n'));
+    expect(readLimitSamples(f, '2026-12-25T08:00:00Z').at(-1)!.week).toBe(2);
+  });
+});

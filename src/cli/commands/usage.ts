@@ -237,7 +237,7 @@ export const FIVE_HOUR_MAX = 70;
 
 const isoOf = (v: string | number | undefined) => (v === undefined || v === '' ? undefined : new Date(typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : v).toISOString());
 
-export function readLimitSamples(file = limitsFile()): LimitSample[] {
+export function readLimitSamples(file = limitsFile(), resetAt = readFreeReset().usedAt): LimitSample[] {
   try {
     return readFileSync(file, 'utf8')
       .split('\n')
@@ -251,7 +251,7 @@ export function readLimitSamples(file = limitsFile()): LimitSample[] {
       })
       .filter((s): s is LimitSample => !!s?.at)
       .sort((x, y) => x.at.localeCompare(y.at))
-      .reduce(monotonic(), [] as LimitSample[]);
+      .reduce(monotonic(resetAt), [] as LimitSample[]);
   } catch {
     return [];
   }
@@ -263,12 +263,31 @@ export function readLimitSamples(file = limitsFile()): LimitSample[] {
  * and the burn rate against those made the ramp stop. Within one window use only goes up: each sample
  * keeps the highest reading so far for its week (and its 5-hour) window.
  */
+/** The most the week can rise per hour (a 5-hour window is ~6% of a week in the 2x promotion, ~12% outside it). */
+export const POST_RESET_RISE_PER_HOUR = 6;
+
 function monotonic(resetAt = readFreeReset().usedAt) {
   const week = new Map<string, number>();
   const five = new Map<string, number>();
   // A free limit reset clears the windows without moving their reset times: readings after it start over.
   const after = (s: LimitSample) => (resetAt && s.at >= resetAt ? '+' : '');
+  // Idle sessions go on writing their last, pre-reset reading after it: 60% of the week read as used minutes after
+  // the reset brought it to 1%, and the gate asked for 0.4%/h (2026-12-25). After the reset a reading above the
+  // lowest one since by more than the week can rise in the time between is stale.
+  let low: { week: number; at: number } | undefined;
+  const stale = (s: LimitSample) => {
+    if (!after(s) || typeof s.week !== 'number') return false;
+    const at = Date.parse(s.at);
+    if (!low || s.week < low.week) {
+      // A lower reading: what was kept before it in the window after the reset was stale.
+      if (low) for (const k of [...week.keys()]) if (k.endsWith('+')) week.delete(k);
+      low = { week: s.week, at };
+      return false;
+    }
+    return s.week > low.week + 2 + POST_RESET_RISE_PER_HOUR * Math.max(0, (at - low.at) / 3600_000);
+  };
   return (out: LimitSample[], s: LimitSample): LimitSample[] => {
+    if (stale(s)) return out;
     const r = { ...s };
     if (typeof s.week === 'number' && s.weekResets) {
       const k = s.weekResets + after(s);
