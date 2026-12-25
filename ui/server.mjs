@@ -18,6 +18,9 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+
+/** A Get back to work click waiting for the watch: later clicks share it instead of waiting again. */
+let workInFlight;
 import { unifiedDiff } from './diff.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -566,12 +569,21 @@ async function handle(req, res) {
         const body = await readJsonBody(req);
         const outputDir = resolveOutputDir(body.dir);
         // Right after a sleep or reboot the watch has not run yet (or Task Scheduler is stuck): the queue would be
-        // the evening's (2026-12-16: one session, no overnight news). Start it, and wait for its round (3 min at most).
-        const asked = Date.now();
-        if (asked - (lib.lastWatchRun(outputDir) || 0) >= lib.WATCH_STALE_MS) {
-          lib.kickStaleWatch(outputDir, asked);
-          while (Date.now() - asked < 180_000 && !(lib.lastWatchRun(outputDir) > asked)) await new Promise((r) => setTimeout(r, 3000));
-        }
+        // the evening's (2026-12-16: one session, no overnight news). Start it, and wait for its round, 45 s at most:
+        // a round with GitHub timing out took minutes, each click waited 3 minutes again, and the user pressed it four
+        // times (2026-12-25). Clicks while one waits share it; news the round finds later reopens its session by
+        // itself (auto-reopen).
+        workInFlight ??= (async () => {
+          const asked = Date.now();
+          let waited = false;
+          if (asked - (lib.lastWatchRun(outputDir) || 0) >= lib.WATCH_STALE_MS) {
+            lib.kickStaleWatch(outputDir, asked);
+            waited = true;
+            while (Date.now() - asked < 45_000 && !(lib.lastWatchRun(outputDir) > asked)) await new Promise((r) => setTimeout(r, 2000));
+          }
+          return { caughtUp: !waited || lib.lastWatchRun(outputDir) > asked };
+        })().finally(() => { workInFlight = undefined; });
+        const { caughtUp } = await workInFlight;
         const due = lib.workQueue(outputDir, lib.claudeSessions(outputDir));
         due.forEach((w, i) =>
           setTimeout(() => {
@@ -584,7 +596,7 @@ async function handle(req, res) {
             }
           }, i * 1500)
         );
-        sendJson(res, 200, { ok: true, opened: due.length });
+        sendJson(res, 200, { ok: true, opened: due.length, caughtUp, titles: due.map((w) => w.title || w.id.slice(0, 8)) });
         return;
       }
       case 'POST /api/sessions/resume-all': {

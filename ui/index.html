@@ -1365,13 +1365,23 @@ function renderSessions(list) {
   if (work) work.onclick = async () => {
     work.disabled = true;
     // After a sleep the server first lets the watch catch up (up to 3 min): say so instead of a dead button.
-    const slow = setTimeout(() => { work.textContent = 'Catching up on news first…'; }, 1500);
+    // A countdown, so a wait reads as progress (2026-12-25: "still in the catching up state" after four clicks).
+    const label = work.textContent;
+    const started = Date.now();
+    const tick = setInterval(() => {
+      const s = Math.round((Date.now() - started) / 1000);
+      if (s >= 2) work.textContent = `Catching up on news first… ${Math.max(0, 45 - s)} s`;
+    }, 1000);
     try {
       const r = await api('/api/sessions/work', { dir: outDir() });
-      clearTimeout(slow);
-      toast(`Opening ${r.opened} session${r.opened === 1 ? '' : 's'}: the ones with news start on it by themselves`);
+      toast(r.opened
+        ? `Opening ${r.opened} session${r.opened === 1 ? '' : 's'}: ${(r.titles || []).slice(0, 3).join('; ')}${r.caughtUp === false ? ' (news still coming in: sessions it needs reopen by themselves)' : ''}`
+        : `Nothing to open: no closed session has a to-do or news now${r.caughtUp === false ? ' (news still coming in: a session it needs reopens by itself)' : ''}`);
     } catch (e) { toast(e.message); }
-    setTimeout(() => { lastSessionsJson = ''; refreshSessions(); }, 8000);
+    clearInterval(tick);
+    work.textContent = label;
+    work.disabled = false;
+    setTimeout(() => { lastSessionsJson = ''; refreshSessions(); }, 3000);
   };
   const all = $('resumeAll');
   if (all && !all.disabled) all.onclick = async () => {
