@@ -224,6 +224,13 @@ export function autoReopenSessions(
 
 /** Overdrive behind this share of its needed rate: the pinned project is woken up. */
 export const NUDGE_BEHIND = 0.8;
+/**
+ * On pace but quiet: a session that ended its turn with nothing running still averaged 2%/h over the last hour, so
+ * no nudge came while it sat idle (2026-12-25 17:46). Quiet this long and under this multiple of the target, it is
+ * nudged too.
+ */
+export const NUDGE_IDLE_MS = 10 * 60_000;
+export const NUDGE_AHEAD = 2;
 /** At most one nudge per project in this time. */
 export const NUDGE_EVERY_MS = 15 * 60_000;
 /** A session busy in the last minutes is working: no nudge. */
@@ -269,7 +276,8 @@ export function nudgeIdleProjects(
     const h = level(cap.folder);
     // No last-hour reading (the machine was off: 2026-12-24 21:00, nothing came back after a 6-hour shutdown) counts as 0.
     const burn = h.burn ?? 0;
-    if (h.level !== 'overdrive' || !h.target || burn >= h.target * NUDGE_BEHIND) continue;
+    if (h.level !== 'overdrive' || !h.target || burn >= h.target * NUDGE_AHEAD) continue;
+    const behind = burn < h.target * NUDGE_BEHIND;
     sessions ??= claudeSessions(outputDir, 7, sessionsDir, now);
     const mine = sessions
       // A session that handed off is not the project any more: its successor is.
@@ -280,7 +288,8 @@ export function nudgeIdleProjects(
     // A running session gets the notice even while busy: busy with one agent at a time was the slow case (2026-12-24
     // night). Only a closed one waits for its quiet time, so a session ending its turn is not resumed twice.
     if (!mine || (!mine.running && now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS)) continue;
-    const why = `overdrive behind pace (last hour ${h.burn === undefined ? 'no reading' : `${burn.toFixed(1)}%/h`}, needs ${h.target.toFixed(1)}%/h)`;
+    if (!behind && now - Date.parse(mine.lastActivity) < NUDGE_IDLE_MS) continue;
+    const why = `overdrive ${behind ? 'behind pace' : 'idle'} (last hour ${h.burn === undefined ? 'no reading' : `${burn.toFixed(1)}%/h`}, needs ${h.target.toFixed(1)}%/h)`;
     if (mine.running) {
       try {
         appendFileSync(path.join(outputDir, 'CHANGES.md'), `\n## ${stampOf(now)}\n\n- session/${mine.id}: ${why}, quiet ${Math.round((now - Date.parse(mine.lastActivity)) / 60_000)} min. ${NUDGE_PROMPT}\n`);
