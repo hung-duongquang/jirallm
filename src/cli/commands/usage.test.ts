@@ -400,3 +400,12 @@ describe('burnRate after a free reset', () => {
     expect(burnRate(s, s[2]!, Date.parse('2026-12-25T08:31:00Z'), '')).toBe(0);
   });
 });
+
+describe('burnRate in whole percents', () => {
+  it('reads the finer 5-hour rise when the week stays on the same whole percent', async () => {
+    const { burnRate } = await import('./usage.js');
+    const w = (at: string, week: number, five: number) => ({ at, week, five, weekResets: '2026-12-30T22:00:00.000Z', fiveResets: '2026-12-25T12:50:00.000Z' });
+    const s = [w('2026-12-25T09:10:00Z', 5, 24), w('2026-12-25T10:10:00Z', 5, 30)];
+    expect(burnRate(s, s[1]!, Date.parse('2026-12-25T10:11:00Z'), '')).toBeCloseTo(1);
+  });
+});

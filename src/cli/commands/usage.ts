@@ -394,7 +394,7 @@ export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date
     const first = since[0];
     if (first && at - Date.parse(first.at) < 3600_000) {
       if (at - Date.parse(first.at) < 15 * 60_000 || now - at > 3600_000) return undefined;
-      return Math.max(0, (latest.week - first.week!) / ((at - Date.parse(first.at)) / 3600_000));
+      return finerRate(latest, first, at);
     }
     samples = since;
   }
@@ -403,7 +403,22 @@ export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date
   const same = samples.filter((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000);
   const old = same.filter((x) => at - Date.parse(x.at) >= 3600_000).at(-1) ?? same.filter((x) => at - Date.parse(x.at) >= 45 * 60_000).at(-1);
   if (!old || now - at > 3600_000) return undefined;
-  return Math.max(0, (latest.week - old.week!) / ((at - Date.parse(old.at)) / 3600_000));
+  return finerRate(latest, old, at);
+}
+
+/** % of the 5-hour window per 1% of the week in the 2x promotion (2026-12-25: week 1 → 5% while the 5-hour went 4 → 30%). */
+export const FIVE_PER_WEEK_PROMO = 6;
+
+/**
+ * The week's rise per hour between two readings. The week reads in whole percent, so an hour of ~1%/h often read
+ * 0%/h and jirallm nudged a working session every 15 minutes (2026-12-25); in the 2x promotion the 5-hour window
+ * of the same window rises ~6x finer and counts when it says more.
+ */
+function finerRate(latest: LimitSample, old: LimitSample, at: number): number {
+  const hours = (at - Date.parse(old.at)) / 3600_000;
+  const week = Math.max(0, (latest.week! - old.week!) / hours);
+  if (usageMultiplier(at) <= 1 || typeof latest.five !== 'number' || typeof old.five !== 'number' || !latest.fiveResets || latest.fiveResets !== old.fiveResets) return week;
+  return Math.max(week, (latest.five - old.five) / FIVE_PER_WEEK_PROMO / hours);
 }
 
 export function paceAllowance(s: LimitSample, now = Date.now()): number | undefined {
