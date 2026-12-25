@@ -1441,6 +1441,14 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
             } catch {
               // Next round (drafts need the browser token).
             }
+            // A Windows Update restart waiting: tell the user so they can postpone it (the night's work stops).
+            try {
+              const { restartReminder } = await import('./restartWatch.js');
+              const say = restartReminder(outputDir);
+              if (say) console.log(`${stamp} ${await (await import('./notify.js')).remindPhone(say)}`);
+            } catch {
+              // Next round.
+            }
             // The holiday free limit reset: a reminder to press it before it expires (or when a limit blocks).
             try {
               const { freeResetReminder } = await import('./usage.js');

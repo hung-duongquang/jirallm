@@ -786,12 +786,23 @@ export function overdriveFiveMax(now: number, free?: FreeReset): number {
   return workMs(now, now + 60_000) > 0 && !isHolidayLull(now) ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
 }
 
+/**
+ * The hours overdrive plans to use the spare week in: with more than a day left, the first 60% of the time (at
+ * least a day), so reboots, sleep and stalls eat the buffer and not the week. Spread evenly to the deadline the
+ * target read 0.7%/h after a reset, the session felt ahead, and the week ended at 56% (2026-12-25).
+ */
+export const OVERDRIVE_FRONTLOAD = 0.6;
+export function overdrivePlanHours(left: number): number {
+  if (left <= 24) return Math.max(0.25, left);
+  return Math.max(24, left * OVERDRIVE_FRONTLOAD);
+}
+
 function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefined, reserve: number, now: number, samples: LimitSample[], cpu: number | undefined, free: FreeReset): Headroom {
   const resets = Date.parse(sample.weekResets!);
   const stop = overdriveStop(reserve);
   const spare = stop - sample.week!;
   const by = overdriveDeadline(now, resets, free);
-  const hours = Math.max(0.25, (by.at - now) / 3600_000);
+  const hours = overdrivePlanHours((by.at - now) / 3600_000);
   const need = Math.max(0, spare) / hours;
   const burn = burnRate(samples, sample, now);
   const five = sample.five ?? 0;

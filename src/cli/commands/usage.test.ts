@@ -368,3 +368,12 @@ describe('review prep after hours', () => {
   });
 });
 });
+
+describe('overdrivePlanHours', () => {
+  it('plans to be done in the first 60% of a long stretch, keeping the rest as buffer', async () => {
+    const { overdrivePlanHours } = await import('./usage.js');
+    expect(overdrivePlanHours(134)).toBeCloseTo(80.4);
+    expect(overdrivePlanHours(30)).toBe(24);
+    expect(overdrivePlanHours(10)).toBe(10);
+  });
+});

@@ -110,7 +110,7 @@ describe('resuming a pinned project', () => {
 });
 
 describe('overdrive nudge', () => {
-  it('wakes a quiet pinned project while overdrive is behind pace, at most every 30 minutes', async () => {
+  it('wakes a quiet pinned project while overdrive is behind pace, at most every 15 minutes', async () => {
     const { nudgeIdleProjects, NUDGE_PROMPT } = await import('./autoReopen.js');
     const { readFileSync, mkdirSync } = await import('node:fs');
     const root = mkdtempSync(path.join(os.tmpdir(), 'jl-nudge-'));
@@ -129,12 +129,12 @@ describe('overdrive nudge', () => {
     const opened: string[] = [];
     const open = (id: string) => opened.push(id);
     // Closed 5 minutes ago (its turn just ended): left alone.
-    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(5, false), open })).toEqual([]);
+    expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(3, false), open })).toEqual([]);
     // Quiet 20 minutes and running: a notice for the session itself.
     expect(nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, level: behind, sessions: s(20), open })[0]).toMatch(/^nudging project "Side"/);
     expect(readFileSync(path.join(out, 'CHANGES.md'), 'utf8')).toContain(`- session/s1: overdrive behind pace (last hour 0.9%/h, needs 3.6%/h), quiet 20 min. ${NUDGE_PROMPT}`);
     // Again within 30 minutes: nothing.
-    expect(nudgeIdleProjects(out, { now: now + 20 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(50), open })).toEqual([]);
+    expect(nudgeIdleProjects(out, { now: now + 10 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(50), open })).toEqual([]);
     // Closed later: resumed.
     expect(nudgeIdleProjects(out, { now: now + 50 * 60_000, sessionsDir: sessions, budgets, level: behind, sessions: s(70, false), open })[0]).toMatch(/^resuming project/);
     expect(opened).toEqual(['s1']);
