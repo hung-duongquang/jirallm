@@ -524,7 +524,7 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
   }
   if (sample) {
     const stop = overdriveStopFor(folder, now, sample, opts);
-    const p = paceCheck(sample, now, stop, stop === undefined ? undefined : overdriveFiveMax(now));
+    const p = paceCheck(sample, now, stop, stop === undefined ? undefined : overdriveFiveMax(now, opts.freeReset ?? readFreeReset()));
     if (p.over) over.push(p.over);
     parts.push(`limits: ${p.line}`);
   }
@@ -776,7 +776,11 @@ export function isHolidayLull(now: number): boolean {
   return (d.getMonth() === 11 && d.getDate() >= 24) || (d.getMonth() === 0 && d.getDate() === 1);
 }
 
-export function overdriveFiveMax(now: number): number {
+export function overdriveFiveMax(now: number, free?: FreeReset): number {
+  // The last window before a free reset: what is left of it is lost at the reset, so burn it to the brim
+  // (user, 2026-12-25: "burn all 5 hour window before the reset").
+  const by = free?.by && !free.usedAt ? Date.parse(free.by) : NaN;
+  if (by > now && by - now <= 5 * 3600_000) return OVERDRIVE_NIGHT_FIVE_MAX;
   const h = new Date(now).getHours();
   if (h >= 22 || h < 7) return OVERDRIVE_NIGHT_FIVE_MAX;
   return workMs(now, now + 60_000) > 0 && !isHolidayLull(now) ? FIVE_HOUR_MAX : OVERDRIVE_FIVE_MAX;
@@ -791,7 +795,7 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
   const need = Math.max(0, spare) / hours;
   const burn = burnRate(samples, sample, now);
   const five = sample.five ?? 0;
-  const fiveMax = overdriveFiveMax(now);
+  const fiveMax = overdriveFiveMax(now, free);
   const pace = paceAllowance(sample, now);
   const level = spare > 0 && five < fiveMax ? 'overdrive' : 'normal';
   const u = (pct: number) => (unitsPerPercent ? ` (≈ ${fmtUnits(Math.max(0, pct) * unitsPerPercent)})` : '');
@@ -800,7 +804,7 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
     `~${spare.toFixed(1)}%${u(spare)} to use in ${hours.toFixed(1)} h, by ${by.why} ${new Date(by.at).toLocaleString()}: need ${need.toFixed(1)}%/h${u(need)}`,
     `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h${u(burn)}`}`,
     `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
-    `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
+    `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (fiveMax !== overdriveFiveMax(now) ? ', last window before the free reset: burn it all' : isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
     // Overdrive goes all in (user, 2026-12-24: "do an insane ramp up for burning"): up to 5x the agents.
     // 2026-12-24: a session started each agent in the foreground and waited, so only one ran at a time.
     `agents: ${agentAdvice(level === 'overdrive' ? need : 0, burn, cpu, OVERDRIVE_AGENTS_MAX, now)} (in the background, side by side: run_in_background or several Agent calls in one message; a foreground agent blocks the session and runs alone)`,
