@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { changeEntries, changesReport, commentsChangedSince, concerns, describeChange, followedSlackThreads, frontmatter, prChanges, slackChanges, unseenCount } from './watch.js';
+import { changeEntries, changesReport, commentsChangedSince, concerns, describeChange, followedSlackThreads, frontmatter, prChanges, restoreDue, slackChanges, unseenCount } from './watch.js';
 import type { SlackClient } from '../../lib/slack.js';
 
 const task = (status: string, comments: string) =>
@@ -450,5 +450,16 @@ describe('changesReport per session', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'changes-session-'));
     writeFileSync(path.join(dir, 'CHANGES.md'), entry('2026-11-09 10:00', 'ZOD-1: x'));
     expect(() => changesReport(dir, true, 20, '../evil')).toThrow(/--session/);
+  });
+});
+
+describe('restoreDue', () => {
+  it('restores once per boot, 3 minutes after it, however many watch processes run', () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'jl-restore-'));
+    const now = Date.parse('2026-12-25T06:00:00Z');
+    expect(restoreDue(out, now, 60)).toBe(false);
+    expect(restoreDue(out, now, 600)).toBe(true);
+    expect(restoreDue(out, now + 3600_000, 600 + 3600)).toBe(false);
+    expect(restoreDue(out, now + 7200_000, 300)).toBe(true);
   });
 });

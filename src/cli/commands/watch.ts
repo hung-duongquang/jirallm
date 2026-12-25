@@ -23,8 +23,28 @@ import { tagHandlers, type TagHandler } from './who.js';
 
 /** `jirallm resume --last` once, this long after the watch started (sessions left closed by a reboot). */
 const RESTORE_AFTER_MS = 3 * 60_000;
-const WATCH_STARTED_AT = Date.now();
-let restoredAfterStart = false;
+
+/**
+ * Whether this boot's restore is due: 3 minutes after the machine started (the folder tasks go first), once per
+ * boot. Each watch round can be its own process, so "3 minutes after the watch started" came true on every slow
+ * round: 30 restores on 2026-12-25 for one boot. The boot it ran for is kept in `<outputDir>/.restored-boot`.
+ */
+export function restoreDue(outputDir: string, now = Date.now(), uptimeS = os.uptime()): boolean {
+  const boot = now - uptimeS * 1000;
+  if (now - boot < RESTORE_AFTER_MS) return false;
+  const file = path.join(outputDir, '.restored-boot');
+  try {
+    if (Math.abs(Date.parse(readFileSync(file, 'utf8').trim()) - boot) < 5 * 60_000) return false;
+  } catch {
+    // Never restored.
+  }
+  try {
+    writeFileSync(file, new Date(boot).toISOString());
+  } catch {
+    return false;
+  }
+  return true;
+}
 
 export type WatchOptions = {
   org?: string;
@@ -1534,8 +1554,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
         // After a reboot the sessions open at the shutdown came back only through VS Code's folder-open tasks; when
         // VS Code did not open the folder, they stayed closed (2026-12-24 21:00: 13 of 20 left closed). A few minutes
         // after the watch starts (the folder tasks go first), `jirallm resume --last` runs once by itself.
-        if (!restoredAfterStart && Date.now() - WATCH_STARTED_AT >= RESTORE_AFTER_MS) {
-          restoredAfterStart = true;
+        if (restoreDue(outputDir)) {
           const { runResume } = await import('./resume.js');
           const log = console.log;
           console.log = (...a: unknown[]) => log(`${stamp} restore after start: ${a.join(' ')}`);
