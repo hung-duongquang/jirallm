@@ -23,7 +23,7 @@ type BelowState = Record<string, { newest: string; closed?: boolean }>;
 type Change = { line: string; url?: string; error?: boolean };
 
 /** Export folders (`<channel>-<ts>`) whose channel below running sessions follow (`below/<dir>` in .follow). */
-export function followedBelow(sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): Set<string> {
+export function followedBelow(sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), outputDir?: string): Set<string> {
   const dirs = new Set<string>();
   if (!existsSync(sessionsDir)) return dirs;
   for (const f of readdirSync(sessionsDir)) {
@@ -31,9 +31,24 @@ export function followedBelow(sessionsDir = path.join(os.tmpdir(), 'jirallm-sess
     for (const l of readFileSync(path.join(sessionsDir, f), 'utf8').split(/\r?\n/)) {
       const dir = /^below\/([\w-]+)$/i.exec(l.trim())?.[1];
       if (dir) dirs.add(dir.toLowerCase());
+      // In a group DM or DM people answer in the conversation, not in the thread: a followed thread there follows
+      // the messages below it too (2026-12-25: the PR #981 session found no replies in the group DM).
+      const thread = /^slack\/([\w-]+)$/i.exec(l.trim())?.[1]?.toLowerCase();
+      if (thread && outputDir && privateConversation(outputDir, thread)) dirs.add(thread);
     }
   }
   return dirs;
+}
+
+/** A thread exported from a DM (channel id D…) or a group DM (channel name mpdm-…). */
+export function privateConversation(outputDir: string, dir: string): boolean {
+  if (/^d[0-9a-z]+-/i.test(dir)) return true;
+  try {
+    const head = readFileSync(path.join(outputDir, 'slack', dir, 'thread.md'), 'utf8').slice(0, 1500);
+    return /^\s*channel:\s*"?mpdm-/m.test(head);
+  } catch {
+    return false;
+  }
 }
 
 /**

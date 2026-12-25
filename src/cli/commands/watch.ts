@@ -1485,7 +1485,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     }
     if (watchSlack) {
       // "<link> and below": the channel after a followed message, every run while its conversation goes on.
-      const below = followedBelow();
+      const below = followedBelow(undefined, outputDir);
       if (below.size) changes.push(...(await belowChanges(outputDir, opts.dryRun, new SlackClient(await loadSlackAuth()), below)));
     }
     // PR and run links posted later in a thread a session follows: the session follows them as well.

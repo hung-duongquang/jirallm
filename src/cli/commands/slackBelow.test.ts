@@ -102,4 +102,16 @@ describe('followedBelow', () => {
     writeFileSync(path.join(sessions, 'gone.follow'), 'below/c2-18');
     expect([...followedBelow(sessions)]).toEqual(['c1-17']);
   });
+
+  it('follows below a thread in a group DM or DM by itself, not in a channel', () => {
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jl-below-s-'));
+    const out = mkdtempSync(path.join(tmpdir(), 'jl-below-o-'));
+    for (const [dir, channel] of [['c9-1', 'mpdm-a--b-1'], ['c8-2', 'zorgdeclaraties-dev']]) {
+      mkdirSync(path.join(out, 'slack', dir), { recursive: true });
+      writeFileSync(path.join(out, 'slack', dir, 'thread.md'), `---\nslack:\n  channel: "${channel}"\n---\n`);
+    }
+    writeFileSync(path.join(sessions, 'live.follow'), 'slack/c9-1\nslack/c8-2\nslack/d7-3');
+    writeFileSync(path.join(sessions, 'live.monitor'), String(process.pid));
+    expect([...followedBelow(sessions, out)].sort()).toEqual(['c9-1', 'd7-3']);
+  });
 });
