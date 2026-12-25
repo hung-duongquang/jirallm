@@ -124,4 +124,17 @@ describe('followThreadLinks', () => {
     followThreadLinks(out, sessions);
     expect(readFileSync(path.join(sessions, 'live.follow'), 'utf8')).toBe('slack/c1-18');
   });
+
+  it('does not follow a PR another running session already follows', () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'jl-thread-'));
+    const sessions = mkdtempSync(path.join(tmpdir(), 'jl-thread-s-'));
+    mkdirSync(path.join(out, 'slack', 'c1-19'), { recursive: true });
+    writeFileSync(path.join(out, 'slack', 'c1-19', 'thread.md'), ['---', '---', '', 'https://github.com/o/r/pull/3843 merged entry', 'https://github.com/o/r/pull/3844'].join('\n'));
+    writeFileSync(path.join(sessions, 'thread.follow'), 'slack/c1-19');
+    writeFileSync(path.join(sessions, 'thread.monitor'), String(process.pid));
+    writeFileSync(path.join(sessions, 'review.follow'), 'pr/o/r/3843');
+    writeFileSync(path.join(sessions, 'review.monitor'), String(process.pid));
+    followThreadLinks(out, sessions);
+    expect(readFileSync(path.join(sessions, 'thread.follow'), 'utf8')).toBe('slack/c1-19\npr/o/r/3844');
+  });
 });

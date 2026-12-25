@@ -55,8 +55,24 @@ export function splitByRepo(items: string[], slug: string | undefined): { local:
  */
 export function followThreadLinks(outputDir: string, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions')): void {
   if (!existsSync(sessionsDir)) return;
-  for (const f of readdirSync(sessionsDir)) {
-    if (!f.endsWith('.follow') || !isRunning(f.slice(0, -'.follow'.length), sessionsDir)) continue;
+  // A PR another running session follows is that session's: a thread linking it does not make a second one follow
+  // it (2026-12-25: the review-prep session and the ticket's thread session both handled PR #3843).
+  const norm = (i: string) => i.toLowerCase().replace(/^pr\/(?:[^/]+\/[^/]+\/)?(\d+)$/, 'pr/$1');
+  const owners = new Map<string, Set<string>>();
+  const running = readdirSync(sessionsDir).filter((f) => f.endsWith('.follow') && isRunning(f.slice(0, -'.follow'.length), sessionsDir));
+  for (const f of running) {
+    try {
+      for (const i of readFileSync(path.join(sessionsDir, f), 'utf8').split(/\r?\n/).filter(Boolean)) {
+        const k = norm(i);
+        if (!owners.has(k)) owners.set(k, new Set());
+        owners.get(k)!.add(f);
+      }
+    } catch {
+      // Unreadable: no owner known.
+    }
+  }
+  const ownedElsewhere = (i: string, f: string) => [...(owners.get(norm(i)) ?? [])].some((o) => o !== f);
+  for (const f of running) {
     try {
       const file = path.join(sessionsDir, f);
       const had = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
@@ -68,7 +84,7 @@ export function followThreadLinks(outputDir: string, sessionsDir = path.join(os.
         if (!thread || !existsSync(thread)) continue;
         // The thread's own messages: channel messages outside it can be unrelated.
         const text = readFileSync(thread, 'utf8').split(/^# In the channel, outside the thread/m)[0]!.replace(/^---[\s\S]*?\n---\n/, '');
-        for (const i of [...prItems(text), ...runItems(text)]) if (!had.includes(i) && !dropped.has(i.toLowerCase())) fresh.add(i);
+        for (const i of [...prItems(text), ...runItems(text)]) if (!had.includes(i) && !dropped.has(i.toLowerCase()) && !ownedElsewhere(i, f)) fresh.add(i);
       }
       if (fresh.size) writeFileSync(file, [...had, ...fresh].join('\n'));
     } catch {
