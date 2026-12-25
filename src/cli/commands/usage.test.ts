@@ -390,3 +390,13 @@ describe('readLimitSamples after a free reset', () => {
     expect(readLimitSamples(f, '2026-12-25T08:00:00Z').at(-1)!.week).toBe(2);
   });
 });
+
+describe('burnRate after a free reset', () => {
+  it('measures from the first reading after the reset, not from one before it', async () => {
+    const { burnRate } = await import('./usage.js');
+    const w = (at: string, week: number) => ({ at, week, weekResets: '2026-12-30T22:00:00.000Z' });
+    const s = [w('2026-12-25T07:00:00Z', 55), w('2026-12-25T08:00:00Z', 1), w('2026-12-25T08:30:00Z', 3)];
+    expect(burnRate(s, s[2]!, Date.parse('2026-12-25T08:31:00Z'), '2026-12-25T07:57:00Z')).toBeCloseTo(4);
+    expect(burnRate(s, s[2]!, Date.parse('2026-12-25T08:31:00Z'), '')).toBe(0);
+  });
+});

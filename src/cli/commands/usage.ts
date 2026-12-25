@@ -384,9 +384,20 @@ export function weekElapsed(resets: number, now: number): number {
 }
 
 /** The week's % used per hour over about the last hour of samples (same week window); undefined without one. */
-export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date.now()): number | undefined {
+export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date.now(), resetAt = readFreeReset().usedAt): number | undefined {
   if (typeof latest.week !== 'number') return undefined;
   const at = Date.parse(latest.at);
+  // After a free reset a reading from before it (55%) against one after (2%) read as 0%/h for an hour
+  // (2026-12-25): only readings since the reset count, the first one 15 minutes on.
+  if (resetAt && latest.at >= resetAt) {
+    const since = samples.filter((x) => x.at >= resetAt && x.weekResets === latest.weekResets && typeof x.week === 'number');
+    const first = since[0];
+    if (first && at - Date.parse(first.at) < 3600_000) {
+      if (at - Date.parse(first.at) < 15 * 60_000 || now - at > 3600_000) return undefined;
+      return Math.max(0, (latest.week - first.week!) / ((at - Date.parse(first.at)) / 3600_000));
+    }
+    samples = since;
+  }
   // The newest sample at least an hour old (45 min when there is none); a morning burst three hours back
   // kept the ramp off long after it ended when this took the oldest one within 3 h (2026-12-21).
   const same = samples.filter((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000);
