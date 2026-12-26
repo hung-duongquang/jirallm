@@ -287,11 +287,23 @@ function monotonic(resetAt = readFreeReset().usedAt) {
     }
     return s.week > low.week + 2 + POST_RESET_RISE_PER_HOUR * Math.max(0, (at - low.at) / 3600_000);
   };
+  // Any reading that raises the kept one by more than the week can rise since it was last raised is an idle
+  // session's old number: one 40% stuck while the week was at 37%, and the burn read 0%/h (2026-12-26).
+  const raisedAt = new Map<string, number>();
+  const jump = (k: string, s: LimitSample) => {
+    const kept = week.get(k);
+    if (kept === undefined || s.week! <= kept) return false;
+    const at = Date.parse(s.at);
+    const hours = Math.max(0, (at - (raisedAt.get(k) ?? at)) / 3600_000);
+    return s.week! > kept + 2 + (2 * POST_RESET_RISE_PER_HOUR * hours) / usageMultiplier(at);
+  };
   return (out: LimitSample[], s: LimitSample): LimitSample[] => {
     if (stale(s)) return out;
+    if (typeof s.week === 'number' && s.weekResets && jump(s.weekResets + after(s), s)) return out;
     const r = { ...s };
     if (typeof s.week === 'number' && s.weekResets) {
       const k = s.weekResets + after(s);
+      if (s.week > (week.get(k) ?? -1)) raisedAt.set(k, Date.parse(s.at));
       r.week = Math.max(s.week, week.get(k) ?? -1);
       week.set(k, r.week);
     }
@@ -402,7 +414,10 @@ export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date
   // The newest sample at least an hour old (45 min when there is none); a morning burst three hours back
   // kept the ramp off long after it ended when this took the oldest one within 3 h (2026-12-21).
   const same = samples.filter((x) => x.weekResets === latest.weekResets && typeof x.week === 'number' && at - Date.parse(x.at) <= 3 * 3600_000);
-  const old = same.filter((x) => at - Date.parse(x.at) >= 3600_000).at(-1) ?? same.filter((x) => at - Date.parse(x.at) >= 45 * 60_000).at(-1);
+  // Prefer readings with the 5-hour in the same window: the finer rate needs it (some writers record the week only).
+  const withFive = same.filter((x) => typeof x.five === 'number' && x.fiveResets === latest.fiveResets);
+  const pick = (from: LimitSample[]) => from.filter((x) => at - Date.parse(x.at) >= 3600_000).at(-1) ?? from.filter((x) => at - Date.parse(x.at) >= 45 * 60_000).at(-1);
+  const old = pick(withFive) ?? pick(same);
   if (!old || now - at > 3600_000) return undefined;
   return finerRate(latest, old, at);
 }
@@ -768,8 +783,7 @@ export const overdriveStop = (reserve: number) => Math.min(OVERDRIVE_WEEK_MAX, 1
 function overdriveStopFor(folder: string, now: number, sample: LimitSample, opts: { root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number }; freeReset?: FreeReset }): number | undefined {
   if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return undefined;
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
-  const reserve = a ? dayJobReserve(a, now, Date.parse(sample.weekResets), (opts.factor ?? workloadFactor(now, opts.workload)).factor) : fallbackDayJobReserve(now, Date.parse(sample.weekResets));
-  return overdriveStop(reserve);
+  return overdriveStop(overdriveReserve(folder, now, Date.parse(sample.weekResets), a, (opts.factor ?? workloadFactor(now, opts.workload)).factor, opts));
 }
 
 /** The share of the CPU in use over `ms` (0..1); undefined when it cannot be read. Blocks for `ms`. */
@@ -924,7 +938,7 @@ export function headroom(
   // recorded limits for auto caps (2026-12-24 07:30: week 0%, LEVEL normal): overdrive goes on without them.
   const b = readBudgets(opts.file);
   if (activeOverdrive(now, b, sample, opts.freeReset, folder)) {
-    const reserve = a ? dayJobReserve(a, now, resets, w.factor) : fallbackDayJobReserve(now, resets);
+    const reserve = overdriveReserve(folder, now, resets, a, w.factor, opts);
     return overdriveHeadroom(sample, a?.unitsPerPercent ?? b.unitsPerPercent, reserve, now, readLimitSamples(opts.limits), opts.cpu, opts.freeReset ?? readFreeReset());
   }
   if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
@@ -993,7 +1007,11 @@ export function overBudget(folder: string | undefined, opts: { now?: number; roo
 }
 
 /** `jirallm usage` */
-export function runUsage(opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string; pattern?: boolean }): number {
+export function runUsage(opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string; pattern?: boolean; plan?: boolean }): number {
+  if (opts.plan) {
+    for (const l of usagePlan(path.resolve(opts.project ?? process.cwd()))) console.log(l);
+    return 0;
+  }
   if (opts.pattern) {
     const now = Date.now();
     const p = presenceProfile(readPresence(presenceFile(), now - PRESENCE_DAYS * 24 * 3600_000), now);
@@ -1069,4 +1087,127 @@ export function burnByHourOfDay(samples: LimitSample[], now = Date.now(), days =
     hrs[h]! += dt;
   }
   return sum.map((v, h) => (hrs[h] ? v / hrs[h]! : 0));
+}
+
+/**
+ * The day job's measured use (user, 2026-12-26: "If guess I feel it quite risky"): all Claude use outside the
+ * project over the last 14 days, per day, at the units per % the recorded limits give now. A weekday counts at the
+ * upper quartile of the weekdays, not the mean, so a busy Monday still fits. The rate is measured in whatever
+ * promotion the samples ran in, so it is not divided by the promotion again (dayJobReserve did, and kept half the
+ * day job: ~5% for Mon-Wed where the measured use is ~12%).
+ */
+export type DayJobEstimate = { weekdayPct: number; weekendPct: number; weekdayAvgPct?: number; weekdayHighPct?: number; weekdays: number; source: 'measured' | 'fallback'; unitsPerPercent?: number };
+
+export function dayJobEstimate(folder: string, opts: { now?: number; root?: string; limits?: string; file?: string } = {}): DayJobEstimate {
+  const now = opts.now ?? Date.now();
+  const samples = readLimitSamples(opts.limits);
+  const upp = unitsPerPercentHistory(samples, opts.root)?.unitsPerPercent ?? readBudgets(opts.file).unitsPerPercent;
+  if (!upp) return { weekdayPct: DAY_JOB_FALLBACK_WEEKDAY_PCT / usageMultiplier(now), weekendPct: 0, weekdays: 0, source: 'fallback' };
+  const measuredX = usageMultiplier(samples.length ? Date.parse(samples.at(-1)!.at) : now);
+  const start = new Date(now - 14 * DAY_MS);
+  start.setHours(0, 0, 0, 0);
+  const personal = personalSessionIds();
+  const all = usageByDay(logDirs(undefined, opts.root), start.getTime(), Infinity, personal);
+  const mine = usageByDay(logDirs(folder, opts.root), start.getTime(), Infinity, personal);
+  const weekday: number[] = [];
+  const weekend: number[] = [];
+  for (let i = 1; i <= 14; i++) {
+    const t = now - i * DAY_MS;
+    const other = Math.max(0, (all[localDay(t)] ?? 0) - (mine[localDay(t)] ?? 0));
+    const wd = new Date(t).getDay();
+    (wd === 0 || wd === 6 ? weekend : weekday).push(other);
+  }
+  // At today's multiplier: units measured at measuredX per %.
+  const pct = (u: number) => (u / upp) * (measuredX / usageMultiplier(now));
+  const sorted = [...weekday].sort((x, y) => x - y);
+  const q75 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))]! : 0;
+  const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+  return {
+    weekdayPct: pct(q75),
+    weekendPct: pct(mean(weekend)),
+    weekdayAvgPct: pct(mean(weekday)),
+    weekdayHighPct: pct(sorted.at(-1) ?? 0),
+    weekdays: weekday.length,
+    source: 'measured',
+    unitsPerPercent: upp,
+  };
+}
+
+/** The % of the week to keep for the day job from now to the reset, day by day (the rest of today, then whole days). */
+export function reserveFromEstimate(e: DayJobEstimate, now: number, resets: number, factor = 1): number {
+  let pct = 0;
+  for (let t = now; t < resets; ) {
+    const d = new Date(t);
+    const end = new Date(d);
+    end.setHours(24, 0, 0, 0);
+    const until = Math.min(end.getTime(), resets);
+    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    // A different multiplier that day (a promotion ending): the same work costs more or less of the week.
+    pct += ((until - t) / DAY_MS) * (weekend ? e.weekendPct : e.weekdayPct * factor) * (usageMultiplier(now) / usageMultiplier(t));
+    t = until;
+  }
+  return pct;
+}
+
+/** The reserve overdrive keeps: the measured estimate, or the auto caps' if that is more. */
+export function overdriveReserve(folder: string, now: number, resets: number, a: AutoCaps | undefined, factor: number, opts: { root?: string; limits?: string; file?: string } = {}): number {
+  const measured = reserveFromEstimate(dayJobEstimate(folder, { now, root: opts.root, limits: opts.limits, file: opts.file }), now, resets, factor);
+  return a ? Math.max(measured, dayJobReserve(a, now, resets, factor)) : measured;
+}
+
+/**
+ * `jirallm usage --plan`: the whole calculation behind the overdrive cap and pushes, so the user, a Claude session
+ * and jirallm work from the same numbers (user, 2026-12-26: "the cap and push is semi automated with me you and
+ * jirallm tooling").
+ */
+export function usagePlan(folder: string, now = Date.now()): string[] {
+  const samples = readLimitSamples();
+  const sample = samples.at(-1);
+  if (!sample || typeof sample.week !== 'number' || !sample.weekResets) return ['No recorded limits yet: the status line records them once a Claude session runs.'];
+  const resets = Date.parse(sample.weekResets);
+  const when = (t: number) => new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const leftH = (resets - now) / 3600_000;
+  const b = readBudgets();
+  const free = readFreeReset();
+  const od = activeOverdrive(now, b, sample, free, folder);
+  const e = dayJobEstimate(folder, { now });
+  const w = workloadFactor(now);
+  const a = autoCaps(folder, { now });
+  const reserve = overdriveReserve(folder, now, resets, a, w.factor);
+  const stop = overdriveStop(reserve);
+  const spare = stop - sample.week;
+  const by = overdriveDeadline(now, resets, free);
+  const profile = presenceProfile(readPresence(presenceFile(), now - PRESENCE_DAYS * 24 * 3600_000), now);
+  const onLeft = profile.days >= 1 ? expectedOnHours(now, by.at, profile) : undefined;
+  const hours = overdrivePlanHours((by.at - now) / 3600_000, onLeft);
+  const need = Math.max(0, spare) / hours;
+  const burn = burnRate(samples, sample, now);
+  const fiveMax = overdriveFiveMax(now, free);
+  const lines: string[] = [];
+  lines.push(`Usage plan for ${folder}${od ? ` (overdrive on until ${when(Date.parse(od.until))})` : ' (overdrive off: the normal pace applies)'}`);
+  lines.push(`- Week: ${sample.week.toFixed(0)}% used, resets ${when(resets)} (${leftH.toFixed(0)} h left); 5-hour ${(sample.five ?? 0).toFixed(0)}%${sample.fiveResets ? `, refills ${when(Date.parse(sample.fiveResets))}` : ''}${usageMultiplier(now) > 1 ? `; ${usageMultiplier(now)}x promotion` : ''}`);
+  if (e.source === 'measured') {
+    lines.push(`- 1% of the week ≈ ${fmtUnits(e.unitsPerPercent!)} (from the recorded limits)`);
+    lines.push(`- Day job (Claude use outside this folder, last 14 days): weekday avg ${e.weekdayAvgPct!.toFixed(1)}%, busiest ${e.weekdayHighPct!.toFixed(1)}%, counted at ${e.weekdayPct.toFixed(1)}% (upper quartile); weekend ${e.weekendPct.toFixed(1)}%${w.factor !== 1 ? `; workload x${w.factor.toFixed(2)} (${w.why})` : ''}`);
+  } else {
+    lines.push(`- Day job: no units-per-% yet, so a fallback of ${e.weekdayPct.toFixed(1)}% a weekday (${DAY_JOB_FALLBACK_WEEKDAY_PCT}% before the promotion)`);
+  }
+  lines.push(`- Kept for the day job until the reset: ${reserve.toFixed(1)}% (+${OVERDRIVE_MARGIN} margin) → stop line ${stop.toFixed(0)}%; spare for this project ${Math.max(0, spare).toFixed(1)}%`);
+  lines.push(onLeft !== undefined
+    ? `- Laptop expected on: ${onLeft.toFixed(0)} of the ${((by.at - now) / 3600_000).toFixed(0)} h to ${by.why} (from ${profile.days.toFixed(1)} days of marks; hours not seen yet count as on)`
+    : '- Laptop on/off: under a day of marks yet, so the plan uses the first 60% of the time left');
+  lines.push(`- Plan: use the spare in ${hours.toFixed(0)} h → need ${need.toFixed(1)}%/h; last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h`}${burn !== undefined && need > 0 ? (burn >= need ? ' (ahead)' : burn >= need * 0.8 ? ' (on pace)' : ' (behind)') : ''}; 5-hour window up to ${fiveMax}% now`);
+  if (burn && burn > 0 && spare > 0) lines.push(`- At the last hour's pace the stop line is reached about ${when(now + (spare / burn) * 3600_000)}; then the project waits for the reset.`);
+  try {
+    const screen = JSON.parse(readFileSync(path.join(os.homedir(), '.config', 'jirallm', 'usage-screen.json'), 'utf8')) as { at?: string; models?: Record<string, number> };
+    const fable = screen.models?.fable;
+    if (typeof fable === 'number' && now - Date.parse(screen.at ?? '') < DAY_MS) {
+      const fr = (free as FreeReset & { fableResets?: number; fableExpires?: string });
+      lines.push(`- Fable: ${fable}% of the week (as /usage showed ${when(Date.parse(screen.at!))})${fr.fableResets ? `; ${fr.fableResets} Fable reset(s) left${fr.fableExpires ? ` until ${new Date(fr.fableExpires).toLocaleDateString()}` : ''}: each gives back Fable's share, so press one when the week nears the stop line or a 5-hour window blocks` : ''}`);
+    }
+  } catch {
+    // No /usage reading.
+  }
+  lines.push('- Who does what: jirallm nudges the project every 15 min when behind or idle and reopens it; a Claude session reads this plan and pushes; you press resets, approve what goes out in your name, and keep Windows from restarting at night.');
+  return lines;
 }

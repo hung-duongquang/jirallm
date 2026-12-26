@@ -418,3 +418,16 @@ describe('fallbackDayJobReserve', () => {
     expect(r).toBeCloseTo((3 + 5 / 24) * 4);
   });
 });
+
+describe('readLimitSamples with an idle session\'s old number', () => {
+  it('does not let a sudden high reading stick', async () => {
+    const { readLimitSamples } = await import('./usage.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const f = path.join(mkdtempSync(path.join(tmpdir(), 'jl-lim-')), 'l.jsonl');
+    const w = (at: string, week: number) => ({ at, week, weekResets: '2026-12-30T22:00:00.000Z' });
+    writeFileSync(f, [w('2026-12-26T01:00:00Z', 30), w('2026-12-26T01:05:00Z', 40), w('2026-12-26T02:00:00Z', 32), w('2026-12-26T03:00:00Z', 34)].map((x) => JSON.stringify(x)).join('\n'));
+    expect(readLimitSamples(f, '').map((x) => x.week)).toEqual([30, 32, 34]);
+  });
+});

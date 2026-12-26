@@ -747,8 +747,9 @@ program
   .option('--gate', 'One line; exit 0 under the caps (or none set), 2 over them')
   .option('--calibrate <percent|auto>', 'Store units per % of the weekly limit: the % /usage shows as used this week (all projects counted), or auto: from the limits the status line recorded')
   .option('--since <time>', 'With --calibrate: when the /usage week began (default: 7 days ago)')
+  .option('--plan', 'The overdrive plan worked out: week used, the measured day-job use and what is kept for it, the stop line, laptop on-hours, the pace needed vs the last hour, Fable, and who does what')
   .option('--pattern', 'When the laptop is on, by weekday and hour (from the watch\'s marks, 28 days), and the week used per hour of the day: what the overdrive plan counts on')
-  .action(async (opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string; pattern?: boolean }) => {
+  .action(async (opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string; pattern?: boolean; plan?: boolean }) => {
     try {
       const { runUsage } = await import('./commands/usage.js');
       process.exitCode = runUsage(opts);
