@@ -426,7 +426,7 @@ export function burnRate(samples: LimitSample[], latest: LimitSample, now = Date
   const pick = (from: LimitSample[]) => from.filter((x) => at - Date.parse(x.at) >= 3600_000).at(-1) ?? from.filter((x) => at - Date.parse(x.at) >= 45 * 60_000).at(-1);
   const old = pick(withFive) ?? pick(same);
   if (!old || now - at > 3600_000) return undefined;
-  return finerRate(latest, old, at);
+  return finerRate(latest, old, at, same);
 }
 
 /** % of the 5-hour window per 1% of the week in the 2x promotion (2026-12-25: week 1 → 5% while the 5-hour went 4 → 30%). */
@@ -437,11 +437,16 @@ export const FIVE_PER_WEEK_PROMO = 6;
  * 0%/h and jirallm nudged a working session every 15 minutes (2026-12-25); in the 2x promotion the 5-hour window
  * of the same window rises ~6x finer and counts when it says more.
  */
-function finerRate(latest: LimitSample, old: LimitSample, at: number): number {
+function finerRate(latest: LimitSample, old: LimitSample, at: number, between: LimitSample[] = []): number {
   const hours = (at - Date.parse(old.at)) / 3600_000;
   const week = Math.max(0, (latest.week! - old.week!) / hours);
-  if (usageMultiplier(at) <= 1 || typeof latest.five !== 'number' || typeof old.five !== 'number' || !latest.fiveResets || latest.fiveResets !== old.fiveResets) return week;
-  return Math.max(week, (latest.five - old.five) / FIVE_PER_WEEK_PROMO / hours);
+  if (usageMultiplier(at) <= 1 || typeof latest.five !== 'number' || typeof old.five !== 'number' || !latest.fiveResets || !old.fiveResets) return week;
+  if (latest.fiveResets === old.fiveResets) return Math.max(week, (latest.five - old.five) / FIVE_PER_WEEK_PROMO / hours);
+  // Across a refill: the old window's rise to its last reading plus the new window's from 0. Without it the hour
+  // after every refill read 0%/h and the watch called a working project behind (2026-12-27 02:28).
+  const lastOld = between.filter((x) => x.fiveResets === old.fiveResets && typeof x.five === 'number').at(-1);
+  if (!lastOld || Date.parse(old.fiveResets) > at) return week;
+  return Math.max(week, (Math.max(0, lastOld.five! - old.five) + latest.five) / FIVE_PER_WEEK_PROMO / hours);
 }
 
 export function paceAllowance(s: LimitSample, now = Date.now()): number | undefined {

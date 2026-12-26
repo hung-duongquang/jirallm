@@ -448,3 +448,14 @@ describe('readLimitSamples with a week-only writer', () => {
     expect([last.week, last.five, last.fiveResets]).toEqual([39, 10, '2026-12-26T08:50:00.000Z']);
   });
 });
+
+describe('burnRate across a 5-hour refill', () => {
+  it('adds the old window\'s rise to the new one\'s', async () => {
+    const { burnRate } = await import('./usage.js');
+    const W = '2026-12-30T22:00:00.000Z';
+    const s = (at: string, week: number, five: number, fiveResets: string) => ({ at, week, weekResets: W, five, fiveResets });
+    const samples = [s('2026-12-26T18:20:00Z', 48, 10, '2026-12-26T19:00:00Z'), s('2026-12-26T18:58:00Z', 48, 16, '2026-12-26T19:00:00Z'), s('2026-12-26T19:20:00Z', 48, 0, '2026-12-27T00:00:00Z')];
+    // 6 points of the old window + 0 of the new in an hour: 1%/h of the week.
+    expect(burnRate(samples, samples[2]!, Date.parse('2026-12-26T19:21:00Z'), '')).toBeCloseTo(1);
+  });
+});
