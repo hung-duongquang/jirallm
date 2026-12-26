@@ -290,6 +290,7 @@ function monotonic(resetAt = readFreeReset().usedAt) {
   // Any reading that raises the kept one by more than the week can rise since it was last raised is an idle
   // session's old number: one 40% stuck while the week was at 37%, and the burn read 0%/h (2026-12-26).
   const raisedAt = new Map<string, number>();
+  let lastFive: { five: number; fiveResets: string } | undefined;
   const jump = (k: string, s: LimitSample) => {
     const kept = week.get(k);
     if (kept === undefined || s.week! <= kept) return false;
@@ -311,6 +312,12 @@ function monotonic(resetAt = readFreeReset().usedAt) {
       const k = s.fiveResets + after(s);
       r.five = Math.max(s.five, five.get(k) ?? -1);
       five.set(k, r.five);
+      lastFive = { five: r.five, fiveResets: s.fiveResets };
+    } else if (typeof s.five !== 'number' && lastFive && Date.parse(lastFive.fiveResets) > Date.parse(s.at)) {
+      // A writer that records the week only: the 5-hour of its window carries on (as the newest reading it made
+      // the 5-hour read 0% and the burn 0%/h, 2026-12-26).
+      r.five = lastFive.five;
+      r.fiveResets = lastFive.fiveResets;
     }
     out.push(r);
     return out;

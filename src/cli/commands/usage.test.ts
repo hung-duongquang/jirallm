@@ -431,3 +431,20 @@ describe('readLimitSamples with an idle session\'s old number', () => {
     expect(readLimitSamples(f, '').map((x) => x.week)).toEqual([30, 32, 34]);
   });
 });
+
+describe('readLimitSamples with a week-only writer', () => {
+  it('carries the 5-hour of its window into readings without one', async () => {
+    const { readLimitSamples } = await import('./usage.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const f = path.join(mkdtempSync(path.join(tmpdir(), 'jl-lim-')), 'l.jsonl');
+    const lines = [
+      { at: '2026-12-26T05:23:00Z', week: 39, weekResets: '2026-12-30T22:00:00.000Z', five: 10, fiveResets: '2026-12-26T08:50:00.000Z' },
+      { at: '2026-12-26T05:24:00Z', week: 14, weekResets: '2026-12-30T22:00:00.000Z' },
+    ];
+    writeFileSync(f, lines.map((x) => JSON.stringify(x)).join('\n'));
+    const last = readLimitSamples(f, '').at(-1)!;
+    expect([last.week, last.five, last.fiveResets]).toEqual([39, 10, '2026-12-26T08:50:00.000Z']);
+  });
+});
