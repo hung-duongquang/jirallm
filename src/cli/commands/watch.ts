@@ -1544,6 +1544,8 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
     if (!opts.dryRun) {
       mkdirSync(outputDir, { recursive: true });
       writeFileSync(path.join(outputDir, WATCH_AT_MARKER), `${new Date().toISOString()}${errors.length ? ` ${errors.length} error(s)` : ''}`);
+      // The laptop is on: one mark per round (at most every 4 min) for the overdrive plan's on/off pattern.
+      (await import('./presence.js')).recordPresence();
     }
     // With --auto-reopen the watch reopens what needs action itself: no toasts about closed sessions for the user.
     if (opts.closedSessions && !opts.autoReopen && !opts.dryRun) {

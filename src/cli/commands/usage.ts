@@ -13,6 +13,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { modelAdvice, readUsageScreen } from './modelAdvice.js';
+import { expectedOnHours, patternLines, presenceFile, presenceProfile, PRESENCE_DAYS, readPresence } from './presence.js';
 import { workloadFactor } from './workload.js';
 
 const DAY_MS = 24 * 3600_000;
@@ -837,17 +838,23 @@ export function overdriveFiveMax(now: number, free?: FreeReset): number {
  * target read 0.7%/h after a reset, the session felt ahead, and the week ended at 56% (2026-12-25).
  */
 export const OVERDRIVE_FRONTLOAD = 0.6;
-export function overdrivePlanHours(left: number): number {
+export function overdrivePlanHours(left: number, onLeft?: number): number {
+  // With a day or more of on/off marks: the hours the laptop is expected to be on (commutes and restarts out),
+  // less a fifth for stalls; under a day left, all of them.
+  if (onLeft !== undefined) return Math.max(0.25, Math.min(left, left <= 24 ? onLeft : onLeft * OVERDRIVE_STALL_BUFFER));
   if (left <= 24) return Math.max(0.25, left);
   return Math.max(24, left * OVERDRIVE_FRONTLOAD);
 }
+export const OVERDRIVE_STALL_BUFFER = 0.8;
 
 function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefined, reserve: number, now: number, samples: LimitSample[], cpu: number | undefined, free: FreeReset): Headroom {
   const resets = Date.parse(sample.weekResets!);
   const stop = overdriveStop(reserve);
   const spare = stop - sample.week!;
   const by = overdriveDeadline(now, resets, free);
-  const hours = overdrivePlanHours((by.at - now) / 3600_000);
+  const profile = presenceProfile(readPresence(presenceFile(), now - PRESENCE_DAYS * 24 * 3600_000), now);
+  const onLeft = profile.days >= 1 ? expectedOnHours(now, by.at, profile) : undefined;
+  const hours = overdrivePlanHours((by.at - now) / 3600_000, onLeft);
   const need = Math.max(0, spare) / hours;
   const burn = burnRate(samples, sample, now);
   const five = sample.five ?? 0;
@@ -857,7 +864,7 @@ function overdriveHeadroom(sample: LimitSample, unitsPerPercent: number | undefi
   const u = (pct: number) => (unitsPerPercent ? ` (≈ ${fmtUnits(Math.max(0, pct) * unitsPerPercent)})` : '');
   const why = [
     `counts as ramp; switched on by the user until the reset ${new Date(resets).toLocaleString()}`,
-    `~${spare.toFixed(1)}%${u(spare)} to use in ${hours.toFixed(1)} h, by ${by.why} ${new Date(by.at).toLocaleString()}: need ${need.toFixed(1)}%/h${u(need)}`,
+    `~${spare.toFixed(1)}%${u(spare)} to use in ${hours.toFixed(1)} h${onLeft !== undefined ? ` (laptop on ~${onLeft.toFixed(0)} of the ${((by.at - now) / 3600_000).toFixed(0)} h left, from ${profile.days.toFixed(0)} days of on/off marks)` : ''}, by ${by.why} ${new Date(by.at).toLocaleString()}: need ${need.toFixed(1)}%/h${u(need)}`,
     `last hour ${burn === undefined ? '?' : `${burn.toFixed(1)}%/h${u(burn)}`}`,
     `stop line ${stop.toFixed(0)}% of the week (${pace !== undefined && stop > pace ? `past the normal ${pace.toFixed(0)}% pace, allowed in overdrive` : 'the normal pace'}; ~${reserve.toFixed(0)}% kept for the day job + ${OVERDRIVE_MARGIN})`,
     `5-hour ${five.toFixed(0)}% (normal from ${fiveMax}%${fiveMax > FIVE_HOUR_MAX ? (fiveMax !== overdriveFiveMax(now) ? ', last window before the free reset: burn it all' : isHolidayLull(now) ? ', Christmas lull' : ', outside working hours') : ''})`,
@@ -965,7 +972,13 @@ export function overBudget(folder: string | undefined, opts: { now?: number; roo
 }
 
 /** `jirallm usage` */
-export function runUsage(opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string }): number {
+export function runUsage(opts: { project?: string; all?: boolean; days?: string; json?: boolean; gate?: boolean; calibrate?: string; since?: string; pattern?: boolean }): number {
+  if (opts.pattern) {
+    const now = Date.now();
+    const p = presenceProfile(readPresence(presenceFile(), now - PRESENCE_DAYS * 24 * 3600_000), now);
+    for (const l of patternLines(p, burnByHourOfDay(readLimitSamples(), now))) console.log(l);
+    return 0;
+  }
   const folder = opts.all ? undefined : path.resolve(opts.project ?? process.cwd());
   if (opts.calibrate === 'auto') {
     const upp = unitsPerPercentFromSamples(readLimitSamples());
@@ -1019,4 +1032,20 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     console.log(modelAdvice(readUsageScreen(), sample?.weekResets).line);
   }
   return 0;
+}
+
+/** The week's average rise per hour of the day over the last 28 days of samples (consecutive samples up to 2 h apart). */
+export function burnByHourOfDay(samples: LimitSample[], now = Date.now(), days = PRESENCE_DAYS): number[] {
+  const sum = new Array<number>(24).fill(0);
+  const hrs = new Array<number>(24).fill(0);
+  const s = samples.filter((x) => typeof x.week === 'number' && Date.parse(x.at) >= now - days * 24 * 3600_000);
+  for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1]!, b = s[i]!;
+    const dt = (Date.parse(b.at) - Date.parse(a.at)) / 3600_000;
+    if (dt <= 0 || dt > 2 || a.weekResets !== b.weekResets) continue;
+    const h = new Date(a.at).getHours();
+    sum[h]! += Math.max(0, b.week! - a.week!);
+    hrs[h]! += dt;
+  }
+  return sum.map((v, h) => (hrs[h] ? v / hrs[h]! : 0));
 }
