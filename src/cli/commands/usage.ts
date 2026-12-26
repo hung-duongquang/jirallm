@@ -490,13 +490,13 @@ export function autoCaps(folder: string, opts: { now?: number; root?: string; li
   const today = localDay(now);
   const key = folderKey(folder);
   const cacheFile = opts.cache ?? autoCapsFile();
-  let cache: Record<string, { day: string; caps?: AutoCaps }> = {};
+  let cache: Record<string, { day: string; caps?: AutoCaps; last?: AutoCaps }> = {};
   try {
     cache = JSON.parse(readFileSync(cacheFile, 'utf8')) as typeof cache;
   } catch {
     cache = {};
   }
-  if (cache[key]?.day === today) return cache[key].caps;
+  if (cache[key]?.day === today) return cache[key].caps ?? cache[key].last;
   let caps: AutoCaps | undefined;
   const h = unitsPerPercentHistory(readLimitSamples(opts.limits), opts.root);
   if (h && h.hours * 3600_000 >= AUTO_MIN_SPAN_MS && h.points >= AUTO_MIN_POINTS) {
@@ -523,11 +523,13 @@ export function autoCaps(folder: string, opts: { now?: number; root?: string; li
   }
   try {
     mkdirSync(path.dirname(cacheFile), { recursive: true });
-    writeFileSync(cacheFile, JSON.stringify({ ...cache, [key]: { day: today, caps } }, null, 2));
+    writeFileSync(cacheFile, JSON.stringify({ ...cache, [key]: { day: today, caps, last: caps ?? cache[key]?.last } }, null, 2));
   } catch {
     // Computed again next time.
   }
-  return caps;
+  // A day the history falls short (the limits file trimmed, a reset starting a new window): the last good caps.
+  // Without them the day job's reserve read 0% and overdrive would have used the week to 99% by Sunday (2026-12-26).
+  return caps ?? cache[key]?.last;
 }
 
 /** One line on how the auto caps came about. */
@@ -668,6 +670,23 @@ export function freeResetReminder(now: number, opts: { file?: string; limits?: s
 }
 
 /** The % of the week the day job is expected to use from now to the reset, day by day (the rest of today, then whole days). */
+/** The day job's use of the week per weekday when no auto caps exist, before a promotion's multiplier. */
+export const DAY_JOB_FALLBACK_WEEKDAY_PCT = 6;
+
+/** The fallback reserve: DAY_JOB_FALLBACK_WEEKDAY_PCT for each weekday (part) left, nothing on weekends. */
+export function fallbackDayJobReserve(now: number, resets: number): number {
+  let pct = 0;
+  for (let t = now; t < resets; ) {
+    const d = new Date(t);
+    const end = new Date(d);
+    end.setHours(24, 0, 0, 0);
+    const until = Math.min(end.getTime(), resets);
+    if (d.getDay() !== 0 && d.getDay() !== 6) pct += ((until - t) / DAY_MS) * DAY_JOB_FALLBACK_WEEKDAY_PCT / usageMultiplier(t);
+    t = until;
+  }
+  return pct;
+}
+
 export function dayJobReserve(a: AutoCaps, now: number, resets: number, factor: number): number {
   let units = 0;
   for (let t = now; t < resets; ) {
@@ -747,7 +766,7 @@ export const overdriveStop = (reserve: number) => Math.min(OVERDRIVE_WEEK_MAX, 1
 function overdriveStopFor(folder: string, now: number, sample: LimitSample, opts: { root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number }; freeReset?: FreeReset }): number | undefined {
   if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return undefined;
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
-  const reserve = a ? dayJobReserve(a, now, Date.parse(sample.weekResets), (opts.factor ?? workloadFactor(now, opts.workload)).factor) : 0;
+  const reserve = a ? dayJobReserve(a, now, Date.parse(sample.weekResets), (opts.factor ?? workloadFactor(now, opts.workload)).factor) : fallbackDayJobReserve(now, Date.parse(sample.weekResets));
   return overdriveStop(reserve);
 }
 
@@ -903,7 +922,7 @@ export function headroom(
   // recorded limits for auto caps (2026-12-24 07:30: week 0%, LEVEL normal): overdrive goes on without them.
   const b = readBudgets(opts.file);
   if (activeOverdrive(now, b, sample, opts.freeReset, folder)) {
-    const reserve = a ? dayJobReserve(a, now, resets, w.factor) : 0;
+    const reserve = a ? dayJobReserve(a, now, resets, w.factor) : fallbackDayJobReserve(now, resets);
     return overdriveHeadroom(sample, a?.unitsPerPercent ?? b.unitsPerPercent, reserve, now, readLimitSamples(opts.limits), opts.cpu, opts.freeReset ?? readFreeReset());
   }
   if (!a) return { level: 'normal', line: 'LEVEL: normal (not enough recorded limits yet to judge the spare part of the week)' };
