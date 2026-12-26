@@ -10,7 +10,7 @@
  * MAX_RUNNING sessions already run, and one session per news line (two sessions following the same PR
  * do not both reopen for its failed CI).
  */
-import { appendFileSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
@@ -248,7 +248,7 @@ export const NUDGE_PROMPT =
  */
 export function nudgeIdleProjects(
   outputDir: string,
-  opts: { sessionsDir?: string; now?: number; open?: (id: string, cwd: string, title: string) => void; level?: (folder: string) => Headroom; budgets?: string; sessions?: ReturnType<typeof claudeSessions> } = {}
+  opts: { sessionsDir?: string; now?: number; open?: (id: string, cwd: string, title: string) => void; level?: (folder: string) => Headroom; budgets?: string; sessions?: ReturnType<typeof claudeSessions>; workSize?: (id: string) => number } = {}
 ): string[] {
   const now = opts.now ?? Date.now();
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
@@ -263,6 +263,10 @@ export function nudgeIdleProjects(
   const key = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const lines: string[] = [];
   let sessions = opts.sessions;
+  // The project is the session that does the work: its transcript with its agents' is by far the largest. A one-off
+  // task in the folder resumed later started newer and took every nudge (2026-12-26: "Bike sale listing", 9 MB, over
+  // the 400 MB handoff session).
+  const workSize = (id: string) => opts.workSize?.(id) ?? transcriptBytes(id, sessionCwd(id, sessionsDir) || '');
   const startedAt = (id: string) => {
     try {
       return statSync(path.join(sessionsDir, `${id}.start`)).mtimeMs;
@@ -284,7 +288,7 @@ export function nudgeIdleProjects(
       .filter((s) => s.project && Date.parse(s.lastActivity) > 0 && !existsSync(path.join(sessionsDir, `${s.id}.handedoff`)) && key(sessionCwd(s.id, sessionsDir) || '') === key(cap.folder!))
       // The newest started: the handoff chain starts each successor afresh; an older side session of the folder
       // (a one-off task such as a sale listing) is not the project (2026-12-24: the nudge went to "Bike sale listing").
-      .sort((a, b) => Number(b.running) - Number(a.running) || startedAt(b.id) - startedAt(a.id) || b.lastActivity.localeCompare(a.lastActivity))[0];
+      .sort((a, b) => Number(b.running) - Number(a.running) || bigger(workSize(b.id), workSize(a.id)) || startedAt(b.id) - startedAt(a.id) || b.lastActivity.localeCompare(a.lastActivity))[0];
     // A running session gets the notice even while busy: busy with one agent at a time was the slow case (2026-12-24
     // night). Only a closed one waits for its quiet time, so a session ending its turn is not resumed twice.
     if (!mine || (!mine.running && now - Date.parse(mine.lastActivity) < NUDGE_QUIET_MS)) continue;
@@ -312,4 +316,28 @@ export function nudgeIdleProjects(
 function defaultOpen(): (id: string, cwd: string, title: string) => void {
   const vscode = process.platform === 'win32' && extensionAvailable() && !installExtension();
   return vscode ? (id, cwd, title) => openUri(resumeUri(id, cwd, title)) : (id, cwd, title) => openJirallmWindow(['resume', id], cwd, `claude: ${title.slice(0, 40)}`);
+}
+
+/** 1 or -1 when one is over 3 times the other, else 0 (sizes alike: the newest started decides). */
+function bigger(b: number, a: number): number {
+  return b > a * 3 ? 1 : a > b * 3 ? -1 : 0;
+}
+
+/** Bytes of a session's transcript and its agents' transcripts. */
+export function transcriptBytes(id: string, cwd: string, root = path.join(os.homedir(), '.claude', 'projects')): number {
+  if (!cwd) return 0;
+  const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+  let n = 0;
+  try {
+    n += statSync(path.join(dir, `${id}.jsonl`)).size;
+  } catch {
+    return 0;
+  }
+  try {
+    const sub = path.join(dir, id, 'subagents');
+    for (const f of readdirSync(sub)) n += statSync(path.join(sub, f)).size;
+  } catch {
+    // No agents.
+  }
+  return n;
 }

@@ -148,4 +148,27 @@ describe('overdrive nudge', () => {
     expect(nudgeIdleProjects(out, { now: now + 400 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'overdrive', line: '', burn: 8, target: 3.6 }), sessions: s(70), open })).toEqual([]);
     expect(nudgeIdleProjects(out, { now: now + 200 * 60_000, sessionsDir: sessions, budgets, level: () => ({ level: 'ramp', line: '', burn: 0, target: 3.6 }), sessions: s(70), open })).toEqual([]);
   });
+  it('nudges the session doing the work, not a one-off task resumed later in the folder', async () => {
+    const { nudgeIdleProjects } = await import('./autoReopen.js');
+    const { mkdirSync, utimesSync } = await import('node:fs');
+    const root = mkdtempSync(path.join(os.tmpdir(), 'jl-nudge2-'));
+    const out = path.join(root, 'out');
+    const sessions = path.join(root, 'sessions');
+    const side = path.join(root, 'side');
+    for (const d of [out, sessions, side]) mkdirSync(d);
+    const budgets = path.join(root, 'budgets.json');
+    writeFileSync(budgets, JSON.stringify({ caps: { side: { pace: true, folder: side } } }));
+    const now = Date.parse('2026-12-26T08:00:00Z');
+    writeFileSync(path.join(sessions, 'main.start'), side);
+    writeFileSync(path.join(sessions, 'bike.start'), side);
+    utimesSync(path.join(sessions, 'main.start'), new Date(now - 9 * 3600_000), new Date(now - 9 * 3600_000));
+    const quiet = new Date(now - 20 * 60_000).toISOString();
+    const list = [
+      { id: 'main', title: 'Main', project: true, running: true, lastActivity: quiet },
+      { id: 'bike', title: 'Bike', project: true, running: true, lastActivity: quiet },
+    ] as never;
+    const sizes: Record<string, number> = { main: 400e6, bike: 9e6 };
+    const r = nudgeIdleProjects(out, { now, sessionsDir: sessions, budgets, sessions: list, level: () => ({ level: 'overdrive', line: '', burn: 0.3, target: 0.7 }), workSize: (id) => sizes[id]!, open: () => undefined });
+    expect(r[0]).toMatch(/^nudging project "Main"/);
+  });
 });
