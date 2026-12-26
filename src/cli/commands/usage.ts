@@ -671,7 +671,9 @@ export function freeResetReminder(now: number, opts: { file?: string; limits?: s
 
 /** The % of the week the day job is expected to use from now to the reset, day by day (the rest of today, then whole days). */
 /** The day job's use of the week per weekday when no auto caps exist, before a promotion's multiplier. */
-export const DAY_JOB_FALLBACK_WEEKDAY_PCT = 6;
+// Measured 2026-12-26: the day job averaged ~3.9% of the week a weekday in the 2x promotion (7-25 Dec, 22M tokens at
+// 5.7M per %), peaks near 9%; 8% before the multiplier covers the average with some room.
+export const DAY_JOB_FALLBACK_WEEKDAY_PCT = 8;
 
 /** The fallback reserve: DAY_JOB_FALLBACK_WEEKDAY_PCT for each weekday (part) left, nothing on weekends. */
 export function fallbackDayJobReserve(now: number, resets: number): number {

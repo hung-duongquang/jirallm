@@ -411,10 +411,10 @@ describe('burnRate in whole percents', () => {
 });
 
 describe('fallbackDayJobReserve', () => {
-  it('keeps 6% a weekday (halved in the 2x promotion), nothing on weekends', async () => {
+  it('keeps 8% a weekday (halved in the 2x promotion), nothing on weekends', async () => {
     const { fallbackDayJobReserve } = await import('./usage.js');
     // Sat 26 Dec 2026 09:00 to Thu 31 Dec 05:00: Mon, Tue, Wed whole and Thu 5 h, in the 2x promotion.
     const r = fallbackDayJobReserve(new Date(2026, 11, 26, 9).getTime(), new Date(2026, 11, 31, 5).getTime());
-    expect(r).toBeCloseTo((3 + 5 / 24) * 3);
+    expect(r).toBeCloseTo((3 + 5 / 24) * 4);
   });
 });
