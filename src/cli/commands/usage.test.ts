@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // These tests pace the week over all its hours; the working-hours pace has its own test.
 process.env.JIRALLM_WORK_HOURS = '0-24';
-import { overdriveDeadline, agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { normalStop, overdriveDeadline, agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -101,6 +101,17 @@ describe('account limits', () => {
     expect(paceCheck(s(20, 75), NOW).over).toMatch(/5-hour window 75%/);
   });
 
+  it('lets a side project past the pace up to the measured stop line, out of overdrive', () => {
+    const s = (week: number) => ({ at: new Date(NOW).toISOString(), week, five: 10, weekResets: new Date(NOW + 3 * 24 * H).toISOString() });
+    // Day job keeps 12%: the line is min(overdrive line, 90 - 12) = 78%.
+    expect(normalStop(12)).toBe(78);
+    expect(paceCheck(s(60), NOW, undefined, undefined, 78).over).toBe('');
+    expect(paceCheck(s(60), NOW, undefined, undefined, 78).line).toMatch(/of 78% stop line \(day job kept\) \(pace 56%\)/);
+    expect(paceCheck(s(80), NOW, undefined, undefined, 78).over).toMatch(/week 80% used > 78% stop line/);
+    // A stop line below the pace never tightens it.
+    expect(paceCheck(s(50), NOW, undefined, undefined, 40).over).toBe('');
+  });
+
   it('gates a folder with pace on by the fresh limits, and ignores stale ones', () => {
     const l = logs();
     const limits = tmp();
@@ -175,8 +186,11 @@ describe('account limits', () => {
     // The 5-hour window busy: normal.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 15, 60)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('normal');
-    // Over the pace: hold.
+    // Over the pace but under the stop line that keeps the day job's share (none here): not held.
     writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 80)].join('\n') + '\n');
+    expect(headroom(l.folder, o).level).not.toBe('hold');
+    // Over the stop line too: hold.
+    writeFileSync(limits, [at(NOW - 30 * H, 10), at(NOW - H, 92)].join('\n') + '\n');
     expect(headroom(l.folder, o).level).toBe('hold');
     // No recent reading: normal.
     expect(headroom(l.folder, { ...o, now: NOW + 7 * H }).level).toBe('normal');

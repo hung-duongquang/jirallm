@@ -456,15 +456,19 @@ export function paceAllowance(s: LimitSample, now = Date.now()): number | undefi
 }
 
 /** Why the account's limits hold a side project now ('' = go ahead), and one line on where they stand. */
-export function paceCheck(s: LimitSample, now = Date.now(), overdriveStop?: number, fiveMax = FIVE_HOUR_MAX): { over: string; line: string } {
+export function paceCheck(s: LimitSample, now = Date.now(), overdriveStop?: number, fiveMax = FIVE_HOUR_MAX, measuredStop?: number): { over: string; line: string } {
   const pace = paceAllowance(s, now);
   // In the user's overdrive the stop line replaces the pace: it may lie past it (see overdriveStop).
-  const allowed = overdriveStop ?? pace;
+  // Without it, the measured stop line (normalStop) when that lies past the pace: a weekend ahead of the pace
+  // held the side project all Monday while 20% of the week was spare after the day job's share (2026-12-28).
+  const measured = overdriveStop === undefined && measuredStop !== undefined && pace !== undefined && measuredStop > pace ? measuredStop : undefined;
+  const allowed = overdriveStop ?? measured ?? pace;
+  const kind = overdriveStop !== undefined ? 'overdrive stop line' : measured !== undefined ? 'stop line (day job kept)' : 'pace';
   const over: string[] = [];
-  if (typeof s.week === 'number' && allowed !== undefined && s.week > allowed) over.push(`week ${s.week.toFixed(0)}% used > ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : 'overdrive stop line'}`);
+  if (typeof s.week === 'number' && allowed !== undefined && s.week > allowed) over.push(`week ${s.week.toFixed(0)}% used > ${allowed.toFixed(0)}% ${kind}`);
   if (typeof s.five === 'number' && s.five >= fiveMax) over.push(`5-hour window ${s.five.toFixed(0)}% ≥ ${fiveMax}%`);
   const resets = s.weekResets ? `, resets ${new Date(s.weekResets).toLocaleString()}` : '';
-  const line = `week ${typeof s.week === 'number' ? `${s.week.toFixed(0)}%` : '?'}${allowed !== undefined ? ` of ${allowed.toFixed(0)}% ${overdriveStop === undefined ? 'pace' : `overdrive stop line (pace ${pace?.toFixed(0) ?? '?'}%)`}` : ''}${resets}; 5-hour ${typeof s.five === 'number' ? `${s.five.toFixed(0)}%` : '?'}`;
+  const line = `week ${typeof s.week === 'number' ? `${s.week.toFixed(0)}%` : '?'}${allowed !== undefined ? ` of ${allowed.toFixed(0)}% ${kind === 'pace' ? 'pace' : `${kind} (pace ${pace?.toFixed(0) ?? '?'}%)`}` : ''}${resets}; 5-hour ${typeof s.five === 'number' ? `${s.five.toFixed(0)}%` : '?'}`;
   return { over: over.join('; '), line };
 }
 
@@ -599,7 +603,7 @@ export function gate(folder: string, opts: { now?: number; root?: string; file?:
   }
   if (sample) {
     const stop = overdriveStopFor(folder, now, sample, opts);
-    const p = paceCheck(sample, now, stop, stop === undefined ? undefined : overdriveFiveMax(now, opts.freeReset ?? readFreeReset()));
+    const p = paceCheck(sample, now, stop, stop === undefined ? undefined : overdriveFiveMax(now, opts.freeReset ?? readFreeReset()), stop === undefined ? normalStopFor(folder, now, sample, opts) : undefined);
     if (p.over) over.push(p.over);
     parts.push(`limits: ${p.line}`);
   }
@@ -796,6 +800,23 @@ function overdriveStopFor(folder: string, now: number, sample: LimitSample, opts
   if (!sample.weekResets || !activeOverdrive(now, readBudgets(opts.file), sample, opts.freeReset, folder)) return undefined;
   const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
   return overdriveStop(overdriveReserve(folder, now, Date.parse(sample.weekResets), a, (opts.factor ?? workloadFactor(now, opts.workload)).factor, opts));
+}
+
+/*
+ * Out of overdrive the side project may still go past the linear pace, up to the line that keeps the day job's
+ * measured share until the reset (overdriveReserve) and the usual PACE_RESERVE margin: the same spare the
+ * headroom level counts, so the gate no longer holds while the level says there is room.
+ */
+export const normalStop = (reserve: number) => Math.min(overdriveStop(reserve), 100 * PACE_RESERVE - reserve);
+
+function normalStopFor(folder: string, now: number, sample: LimitSample, opts: { root?: string; file?: string; limits?: string; cache?: string; workload?: string; factor?: { factor: number } }): number | undefined {
+  if (!sample.weekResets) return undefined;
+  try {
+    const a = autoCaps(folder, { now, root: opts.root, limits: opts.limits, cache: opts.cache });
+    return normalStop(overdriveReserve(folder, now, Date.parse(sample.weekResets), a, (opts.factor ?? workloadFactor(now, opts.workload)).factor, opts));
+  } catch {
+    return undefined;
+  }
 }
 
 /** The share of the CPU in use over `ms` (0..1); undefined when it cannot be read. Blocks for `ms`. */
