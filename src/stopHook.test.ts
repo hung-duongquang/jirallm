@@ -23,6 +23,13 @@ function run(reply: string, opener: string, pending?: string, pinned = false, en
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('a question relayed in a reply that says nothing is needed from the user is not theirs; such a reply settles a pending one', () => {
+    const relay = 'Sam answered: she will fix it.\n\n- **New question from Sam to Alex:** does the unclaimed phase get coach B, or is B dropped?\n\nNothing needs doing from you now.';
+    expect(run(relay, 'go')).toBeUndefined();
+    expect(run('Alex answered, so nothing is needed from you.', '<task-notification> x', 'Does the phase get coach B?')).toBeUndefined();
+    expect(run('Sam agreed. Nothing to do until she pushes the fix.', '<task-notification> x', 'Does the phase get coach B?')).toBeUndefined();
+  });
+
   it('a headless run (claude -p) asks nothing: no terminal to answer in', () => {
     const reply = 'No job passed your filters. Shall I widen the price range?';
     expect(run(reply, 'go', undefined, true)).toMatch(/Shall I/);

@@ -107,7 +107,9 @@ const FOR_OTHER = /\b(?:for|to|ask|asks|asked)\s+(?!You\b|Me\b)\p{Lu}\p{Ll}+\b[^
 // the To-do reminder stayed (2026-12-16, the regressie session).
 // "Nothing else needs you" is no such reply: something still does (2026-12-18, #122e: the Slack draft notice was
 // cleared six seconds after it came by an answer to Claude Code's "no visible output" nudge).
-export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|needs you|for you here)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)|\bwhen (?!you\b|it\b|they\b|that\b|this\b)[a-z]\w+ (?:answers|replies|responds|gets back)\b/i;
+// "Nothing needs doing from you now", "nothing is needed from you", "Nothing to do until she pushes" (2026-12-28, a review
+// prep session relaying a colleague's question to the BA: the To-do kept it as a question to the user).
+export const NOTHING_FOR_YOU = /\bnothing (?:for you to do|needs you|for you here)\b|\bnothing (?:is |else )?(?:needs? doing|needed|required) (?:from|by|of) you\b|\bnothing (?:for you )?to do (?:until|till|before)\b|\bno action (?:needed|for you)\b|\byou (?:don't|do not) (?:need|have) to do anything\b|\bno need for you to (?:do|reply|answer|send)\b|\bI'd (?:drop|skip) (?:my|the) (?:proposed|draft)|\bwhen (?!you\b|it\b|they\b|that\b|this\b)[a-z]\w+ (?:answers|replies|responds|gets back)\b/i;
 
 /** A reply that still leaves something with the user, though it says nothing (new) needs them. */
 export const STILL_YOURS = /\b(?:still )?waiting (?:on|for) your\b|\bstill (?:in|waiting in) your (?:\w+ )?drafts\b|\bsaved in your (?:\w+ )?drafts\b|\bas an? (?:Slack|Gmail|Outlook|e-?mail|mail|LinkedIn) drafts?\b/i;
@@ -236,7 +238,9 @@ function noteQuestion(started = '', pending = []) {
   } catch {
     // Best effort.
   }
-  const question =
+  // A reply that says nothing is needed from the user: a question in it is someone else's, relayed.
+  const relayed = NOTHING_FOR_YOU.test(String(input.last_assistant_message ?? '')) && !STILL_YOURS.test(String(input.last_assistant_message ?? ''));
+  const question = relayed ? '' :
     questionOf(input.last_assistant_message) || userStepOf(input.last_assistant_message) || (existsSync(path.join(sessionsDir, `${id}.project`)) ? nextPlanOf(input.last_assistant_message) : '');
   // No question this turn: a pending one stays. A turn a change delivery started does not answer it;
   // only the user's own prompt in the session does (the prompt hook removes the file), or a reply that
