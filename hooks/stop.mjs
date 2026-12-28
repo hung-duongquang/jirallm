@@ -113,7 +113,10 @@ export const FINISHED = /\byou can (?:now |safely )?close (?:this|the) session\b
 
 /** The question a reply ends on ("Shall I …?", "… waiting for your go"), '' when it asks nothing. */
 export function questionOf(reply) {
-  const text = String(reply ?? '').trim();
+  // A Markdown quote block ("> Hi, … could you …?") is a draft or someone's message shown to the user,
+  // not a question to them: a session's quoted Slack draft became "asks you" in the To-do and the ui, and stayed
+  // after the user sent it, as the question did not say "draft" (2026-12-28).
+  const text = String(reply ?? '').replace(/^[ \t]*>.*$/gm, '').trim();
   if (!text) return '';
   // Quoted text and code are not asking anything: a tip to ask "which session has this?" read as a
   // question to the user (2026-12-10).

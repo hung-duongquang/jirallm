@@ -23,6 +23,13 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('a quoted draft is not a question to the user; the draft waiting in Drafts is', () => {
+    const reply = 'The message is in your Slack Drafts, in your direct message with Sam. **Nothing has been sent**.\n\n> Hi Sam, I think the check can never fire. Could you keep the last real timestamp separately and use that instead? The rest can wait.\n\nTry to send it before the other change merges.';
+    const asks = run(reply, 'go');
+    expect(asks).toMatch(/in your Slack Drafts/);
+    expect(asks).not.toMatch(/Could you keep/);
+  });
+
   it('keeps a question whole across a dot inside a word', () => {
     expect(run('No Next.js on your CV.\n\nHave you built a real project with the Next.js App Router?', 'go')).toBe('Have you built a real project with the Next.js App Router?');
   });
