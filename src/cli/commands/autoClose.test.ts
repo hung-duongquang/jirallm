@@ -12,6 +12,22 @@ const s = (id: string, verdict: Verdict, quietMin: number, extra: Partial<Sessio
   }) as SessionOverview;
 
 describe('sessionsToClose', () => {
+  it('closes a handed-off session once quiet 5 min, pinned or asking; not while its transcript is busy', () => {
+    const off = new Set(['off-pinned', 'off-asks', 'off-new', 'off-busy']);
+    const picked = sessionsToClose(
+      [
+        s('off-pinned', 'idle', 6, { project: true }),
+        s('off-asks', 'waiting', 6, { asks: { at: 'x', text: 'Shall I?' } }),
+        s('off-new', 'idle', 2),
+        s('off-busy', 'working', 1),
+        s('pinned', 'idle', 600, { project: true }),
+      ],
+      NOW,
+      { handedOff: (id) => off.has(id) }
+    ).map((c) => c.session.id);
+    expect(picked).toEqual(['off-pinned', 'off-asks']);
+  });
+
   it('closes done or idle sessions after 30 min, waiting ones after 2 h; never one in progress, needing or asking the user, or not running', () => {
     const picked = sessionsToClose(
       [

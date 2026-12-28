@@ -17,14 +17,23 @@ import { claudeSessions, type SessionOverview } from './sessions.js';
 const MIN = 60_000;
 export const DONE_AFTER_MS = 30 * MIN;
 export const WAITING_AFTER_MS = 120 * MIN;
+/** A handed-off session, its project gone to the new one, closes once quiet this long (and its background work ended). */
+export const HANDED_OFF_AFTER_MS = 5 * MIN;
 /** One /exit attempt per session per this long (it may have been the terminal in front, or busy). */
 const RETRY_MS = 15 * MIN;
 const STATE = '.watch.auto-close.json';
 
 /** The sessions to close now, with why. */
-export function sessionsToClose(sessions: SessionOverview[], now: number, opts: { doneAfterMs?: number; waitingAfterMs?: number } = {}): { session: SessionOverview; why: string }[] {
+export function sessionsToClose(sessions: SessionOverview[], now: number, opts: { doneAfterMs?: number; waitingAfterMs?: number; handedOff?: (id: string) => boolean } = {}): { session: SessionOverview; why: string }[] {
   const out: { session: SessionOverview; why: string }[] = [];
   for (const s of sessions) {
+    // Handed off: the new session runs its project, so a pin or a question here no longer keeps it open.
+    if (s.running && opts.handedOff?.(s.id)) {
+      const quiet = now - Date.parse(s.lastActivity);
+      // Quiet: its transcript (written all through a turn) shows no work; triage's 'working' is only a recent prompt.
+      if (quiet >= HANDED_OFF_AFTER_MS) out.push({ session: s, why: `handed off, quiet ${Math.round(quiet / MIN)} min` });
+      continue;
+    }
     if (!s.running || s.asks || s.project) continue; // A pinned project stays open while it rests.
     const quiet = now - Date.parse(s.lastActivity);
     const v = s.triage.verdict;
@@ -47,7 +56,8 @@ export function autoCloseSessions(outputDir: string, opts: { sessionsDir?: strin
   }
   const background = opts.background ?? ((id: string) => runningBackgroundTasks(id));
   // Background work still running: /exit would stop on Claude Code's "Background work is running" menu.
-  const due = sessionsToClose(claudeSessions(outputDir, 7, sessionsDir, now), now).filter((c) => !(now - (tried[c.session.id] ?? 0) < RETRY_MS) && !background(c.session.id).length);
+  const handedOff = (id: string) => existsSync(path.join(sessionsDir, `${id}.handedoff`));
+  const due = sessionsToClose(claudeSessions(outputDir, 7, sessionsDir, now), now, { handedOff }).filter((c) => !(now - (tried[c.session.id] ?? 0) < RETRY_MS) && !background(c.session.id).length);
   if (!due.length) return [];
   if (!opts.open && (!extensionAvailable() || installExtension())) return [];
   const lines: string[] = [];

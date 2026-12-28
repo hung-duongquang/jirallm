@@ -22,6 +22,10 @@ const TRIGGERS = [
 ];
 const NOTE = /\bjirallm note\b/;
 
+// A headless run (`claude -p`, entrypoint sdk-*) has no terminal: a side project's own script searched job
+// posts that way, got pinned as the project, and its answer became a question in the Slack To-do that
+// pointed at no session the user could find (2026-12-28). It is not pinned, not reopened, asks nothing.
+const HEADLESS = /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
 let input = {};
 try {
   input = JSON.parse(readFileSync(0, 'utf8') || '{}');
@@ -221,7 +225,7 @@ const SESSION_ID = /^[\w-]{1,100}$/;
  */
 function noteQuestion(started = '', pending = []) {
   const id = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
-  if (!id) return;
+  if (!id || HEADLESS) return;
   const file = path.join(sessionsDir, `${id}.asks`);
   // "You can close this session": triage calls it done (not "in progress"), so Get back to work leaves it
   // out and auto-close closes it; news brings it back. The next answer that does not say so clears it.

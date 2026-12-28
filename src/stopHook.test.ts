@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** Runs hooks/stop.mjs in a scratch workspace (no real CLI on PATH: the toast call fails quietly). */
-function run(reply: string, opener: string, pending?: string, pinned = false) {
+function run(reply: string, opener: string, pending?: string, pinned = false, entrypoint = 'cli') {
   const root = mkdtempSync(path.join(tmpdir(), 'jl-stop-'));
   const project = path.join(root, 'project');
   const temp = path.join(root, 'temp');
@@ -16,13 +16,19 @@ function run(reply: string, opener: string, pending?: string, pinned = false) {
   if (pinned) writeFileSync(path.join(sessions, 's1.project'), 'x');
   const transcript = path.join(root, 't.jsonl');
   writeFileSync(transcript, [{ type: 'user', message: { content: opener } }, { type: 'assistant', message: { content: [{ type: 'text', text: reply }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), TEMP: temp, TMP: temp, TMPDIR: temp, CLAUDE_PROJECT_DIR: project, PATH: temp, CLAUDE_CODE_ENTRYPOINT: entrypoint };
   spawnSync(process.execPath, ['hooks/stop.mjs'], { env, input: JSON.stringify({ session_id: 's1', transcript_path: transcript, last_assistant_message: reply }), encoding: 'utf8', timeout: 20000 });
   const asks = path.join(sessions, 's1.asks');
   return existsSync(asks) ? (JSON.parse(readFileSync(asks, 'utf8')) as { text: string }).text : undefined;
 }
 
 describe('stop hook: a session waiting on the user', () => {
+  it('a headless run (claude -p) asks nothing: no terminal to answer in', () => {
+    const reply = 'No job passed your filters. Shall I widen the price range?';
+    expect(run(reply, 'go', undefined, true)).toMatch(/Shall I/);
+    expect(run(reply, 'go', undefined, true, 'sdk-cli')).toBeUndefined();
+  });
+
   it('a quoted draft is not a question to the user; the draft waiting in Drafts is', () => {
     const reply = 'The message is in your Slack Drafts, in your direct message with Sam. **Nothing has been sent**.\n\n> Hi Sam, I think the check can never fire. Could you keep the last real timestamp separately and use that instead? The rest can wait.\n\nTry to send it before the other change merges.';
     const asks = run(reply, 'go');

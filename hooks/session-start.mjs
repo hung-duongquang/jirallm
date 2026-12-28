@@ -18,6 +18,10 @@ import { interruptedWatches, watchesContext } from './watches.mjs';
 const sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions');
 const SESSION_ID = /^[\w-]{1,100}$/;
 
+// A headless run (`claude -p`, entrypoint sdk-*) has no terminal: a side project's own script searched job
+// posts that way, got pinned as the project, and its answer became a question in the Slack To-do that
+// pointed at no session the user could find (2026-12-28). It is not pinned, not reopened, asks nothing.
+const HEADLESS = /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
 let input = {};
 try {
   input = JSON.parse(readFileSync(0, 'utf8') || '{}');
@@ -142,7 +146,9 @@ if (!versionOut) {
 } else if (existsSync(outputDir)) {
   restoreSessionKeys();
   // A session in a project folder is that project's: pinned (never auto-closed, started each workday).
-  if (projectFolder && session) {
+  // Not one handed off: its project went to the new session, and a compaction pinned it again, so it was never
+  // auto-closed (2026-12-28).
+  if (projectFolder && session && !HEADLESS && !existsSync(path.join(sessionsDir, `${session}.handedoff`))) {
     try {
       const pin = path.join(sessionsDir, `${session}.project`);
       if (!existsSync(pin)) writeFileSync(pin, new Date().toISOString());
@@ -179,7 +185,7 @@ if (!versionOut) {
     }
     // Open until the user ends it (session-end.mjs), so a reboot brings it back. A new session has no
     // transcript yet, so its resume task is written on its first prompt; a resumed one has one now.
-    markOpen(session, true);
+    if (!HEADLESS) markOpen(session, true);
     if (input.source === 'resume') refreshResumeTasks();
     // Claude Desktop runs the plugin's hooks but not its monitors (checked 2026-11-18): Claude starts the
     // same monitor script itself. It runs in the session's Claude process, so it finds its own handshake.
