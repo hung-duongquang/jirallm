@@ -1,4 +1,5 @@
-// UserPromptSubmit hook of the jirallm Claude Code plugin. Three jobs, none ever blocks the prompt:
+// UserPromptSubmit hook of the jirallm Claude Code plugin. Its jobs never block the prompt, except in a
+// session handed off to another (5. below):
 // 1. When the background `jirallm watch` logged something this session has not been given yet, the
 //    unseen changes are added to the prompt's context, and the user sees a one-line "📥 jirallm: …"
 //    message saying so. Each session keeps its own seen marker, so every open session gets every
@@ -12,6 +13,9 @@
 //    per key per session, so ticket facts live with the ticket instead of in a memory index.
 // 4. When the user's previous prompt was 2 hours or a calendar day ago (end of day, a reboot), Claude is
 //    told how long they were away and gets fresh state cards of the session's tickets.
+// 5. A session handed off to a new one (`jirallm handoff`) that is still open, waiting for its background
+//    work to end before jirallm closes it: what the user types there is refused, with the new session's
+//    name. The user could talk to it and it would act on a project another session now runs (2026-12-28).
 // A bare greeting ("Hi", "chào") gets none of this: Claude answers it at once instead of acting on
 // ticket changes nobody asked about. The changes stay unseen and the away note waits for the next prompt.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -340,6 +344,30 @@ function sessionKeys(sessionId) {
 // that session's words, and following them would also take them from their owner (ownership.mjs).
 const userPrompt =
   typeof input.prompt === 'string' && !/^\s*<(?:task-notification|cross-session-message|agent-message)\b/.test(input.prompt) ? input.prompt : undefined;
+
+// Handed off: the project goes on in the new session, this one only finishes its background work.
+if (userPrompt && /^[\w-]{1,100}$/.test(input.session_id ?? '')) {
+  let next = '';
+  try {
+    next = readFileSync(path.join(sessionsDir, `${input.session_id}.handedoff`), 'utf8').trim();
+  } catch {
+    // Not handed off.
+  }
+  if (next) {
+    let name = '';
+    try {
+      name = /^[\w-]{1,100}$/.test(next) ? readFileSync(path.join(sessionsDir, `${next}.title`), 'utf8').trim() : '';
+    } catch {
+      // No title saved.
+    }
+    const to = name ? `"${name}"` : `#${next.slice(0, 4)}`;
+    process.stdout.write(JSON.stringify({
+      decision: 'block',
+      reason: `jirallm: this session was handed off to ${to}: continue there. It stays open only until its background work ends, then jirallm closes it (Esc stops that work now).`,
+    }));
+    process.exit(0);
+  }
+}
 
 // A greeting gets no context; only the session title and UI name below.
 const greeting = typeof userPrompt === 'string' && isGreeting(userPrompt);

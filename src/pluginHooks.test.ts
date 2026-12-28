@@ -54,6 +54,16 @@ describe('prompt hook', () => {
     expect(readFileSync(path.join(sessions, 's1.keys'), 'utf8')).toBe('ZOD-1');
   });
 
+  it('refuses what the user types in a session handed off to another, naming the new one; not a task notice', () => {
+    const { env, sessions } = workspace();
+    writeFileSync(path.join(sessions, 's1.handedoff'), 'abcd1234-0000-0000-0000-000000000000');
+    writeFileSync(path.join(sessions, 'abcd1234-0000-0000-0000-000000000000.title'), 'Video project · #abcd');
+    const out = JSON.parse(promptHook(env, 'how is the build going?').stdout) as { decision: string; reason: string };
+    expect(out.decision).toBe('block');
+    expect(out.reason).toContain('"Video project · #abcd"');
+    expect(promptHook(env, '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>').stdout).not.toContain('"block"');
+  });
+
   it('takes a ticket key typed in lower case, only of a project with exported tickets', () => {
     const { sessions, env } = workspace();
     promptHook(env, 'tester say to merge zod-1, the file is utf-8');
