@@ -21,13 +21,22 @@ const SESSION_ID = /^[\w-]{1,100}$/;
 // A headless run (`claude -p`, entrypoint sdk-*) has no terminal: a side project's own script searched job
 // posts that way, got pinned as the project, and its answer became a question in the Slack To-do that
 // pointed at no session the user could find (2026-12-28). It is not pinned, not reopened, asks nothing.
-const HEADLESS = /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
+// A headless run resumed in a terminal later is still that run: its transcript began with entrypoint sdk-*.
+const bornHeadless = (file) => {
+  try {
+    return typeof file === 'string' && /"entrypoint":"sdk-/.test(readFileSync(file, 'utf8').slice(0, 64 * 1024));
+  } catch {
+    return false;
+  }
+};
+let HEADLESS = /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT ?? '');
 let input = {};
 try {
   input = JSON.parse(readFileSync(0, 'utf8') || '{}');
 } catch {
   // No or bad stdin: no session id.
 }
+if (!HEADLESS && input.source !== 'startup') HEADLESS = bornHeadless(input.transcript_path);
 const session = typeof input.session_id === 'string' && SESSION_ID.test(input.session_id) ? input.session_id : '';
 
 // Deleted in `jirallm ui` and now resumed (/resume, claude --resume): listed again, records intact. In

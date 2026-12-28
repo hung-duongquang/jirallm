@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,26 @@ const mtime = (file: string) => {
   }
 };
 
+/**
+ * Whether a transcript began as a headless run (`claude -p`: entrypoint sdk-*). Such a run has no terminal to
+ * come back to: one marked open before 0.126.9 was put in VS Code's reopen tasks and came back as a pinned
+ * side project session after a VS Code restart (2026-12-28).
+ */
+export function bornHeadless(transcript: string, maxBytes = 64 * 1024): boolean {
+  try {
+    const fd = openSync(transcript, 'r');
+    try {
+      const buf = Buffer.alloc(maxBytes);
+      const n = readSync(fd, buf, 0, maxBytes, 0);
+      return /"entrypoint":"sdk-/.test(buf.subarray(0, n).toString('utf8'));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Where Claude Code keeps a session's transcript: from the start handshake, else its default location. */
 function transcriptOf(sessionsDir: string, id: string, cwd: string): string {
   const fromStart = read(path.join(sessionsDir, `${id}.start`)).split('\n')[2]?.trim();
@@ -77,6 +97,10 @@ export function openSessions(sessionsDir = defaultSessionsDir(), maxDays = MAX_A
       continue;
     }
     if (now - wrote > maxDays * 24 * 3600 * 1000) continue;
+    if (bornHeadless(transcript)) {
+      rmSync(marker, { force: true });
+      continue;
+    }
     const title = shownTitle(transcript) || read(path.join(sessionsDir, `${id}.title`)) || firstPrompt(transcript) || id.slice(0, 8);
     const alive = Number(read(path.join(sessionsDir, `${id}.alive`))) || 0;
     out.push({ id, cwd, title, lastActivity: wrote, ...(alive && { aliveAt: alive }) });

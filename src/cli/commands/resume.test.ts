@@ -51,6 +51,14 @@ describe('openSessions', () => {
     expect(openSessions(sessions, 3, Date.now() + 25 * 3600 * 1000).map((s) => s.id)).toEqual(['new']);
     expect(existsSync(path.join(sessions, 'throwaway.open'))).toBe(false);
   });
+
+  it('never reopens a headless run (claude -p), and drops its open mark', () => {
+    session('headless');
+    session('real');
+    writeFileSync(path.join(dir, 'headless.jsonl'), `${JSON.stringify({ type: 'user', entrypoint: 'sdk-cli', message: { content: 'search jobs' } })}\n`);
+    expect(openSessions(sessions).map((s) => s.id)).toEqual(['real']);
+    expect(existsSync(path.join(sessions, 'headless.open'))).toBe(false);
+  });
 });
 
 describe('lastOpenIds', () => {
