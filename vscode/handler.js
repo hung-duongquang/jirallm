@@ -234,11 +234,7 @@ exports.handleUri = async (api, uri) => {
           vscode.window.showErrorMessage(`jirallm: not a Claude session id: ${id}`);
           return;
         }
-        // A resumed session sets no tab title (Claude sets one only for a new session; neither an OSC title
-        // written first nor --name changed that): its tab read "pwsh" (2026-12-28). It gets the session's name,
-        // fixed, without the ✳/spinner a new session's tab shows.
-        const title = String(q.get('title') ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
-        run(cwd, `jirallm resume ${id}`, title || undefined);
+        run(cwd, `jirallm resume ${id}`);
       }
     }
   }
