@@ -7,6 +7,9 @@
  * approvals), then work that was in progress. Two sessions on the same PR or news: only the higher one.
  * At most SMART_MAX; the rest is left for auto-reopen and the sessions' own Resume.
  */
+import { existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ACTIONABLE } from './autoReopen.js';
 import { stampOf } from './closedSessions.js';
 import { sessionPrs } from './sessionTriage.js';
@@ -26,11 +29,21 @@ const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 const tidy = (line: string) => line.replace(/ — jirallm [^—]+$/, '');
 
 /** The closed sessions to open to get back to work, best first. */
-export function workQueue(outputDir: string, sessions: SessionOverview[], max = SMART_MAX, now = Date.now(), over: (cwd: string) => string = (cwd) => overBudget(cwd, { now })): WorkItem[] {
+export function workQueue(
+  outputDir: string,
+  sessions: SessionOverview[],
+  max = SMART_MAX,
+  now = Date.now(),
+  over: (cwd: string) => string = (cwd) => overBudget(cwd, { now }),
+  handedOff: (id: string) => boolean = (id) => existsSync(path.join(os.tmpdir(), 'jirallm-sessions', `${id}.handedoff`))
+): WorkItem[] {
   const since = stampOf(now - NEWS_DAYS * 24 * 3600_000);
   const ranked: (WorkItem & { claims: string[]; at: string })[] = [];
   for (const s of sessions) {
     if (s.running) continue;
+    // Handed off: its project goes on in the new session. Get back to work opened a closed one as the
+    // side project, still pinned from before (2026-12-28).
+    if (handedOff(s.id)) continue;
     // A pinned project (`jirallm pin`) has no ticket to act on: it comes back for its open to-do, after
     // the ticket work (a question or request its last answer left for the user).
     // News on what it follows (a comment on its article, a new issue in its repo) brings it back too.

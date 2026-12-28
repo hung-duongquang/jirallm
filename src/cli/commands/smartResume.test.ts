@@ -59,6 +59,8 @@ describe('smart resume (get back to work)', () => {
     const left = workQueue(w.outputDir, [session('left', ['ZOD-4'], { waiting: 0, triage: working, lastOpen: true }), session('left-waiting', ['ZOD-5'], { waiting: 0, triage: { verdict: 'waiting', why: '' }, lastOpen: true })], 4, NOW);
     expect(left.map((x) => [x.id, x.why[0]])).toEqual([['left', 'open when you stopped, in progress: ZOD-1 In Progress']]);
     expect(workQueue(w.outputDir, [session('wip', ['ZOD-1'], { waiting: 0, triage: working, midTurn: true, lastActivity: new Date(NOW - 3600_000).toISOString() }), session('ci', ['ZOD-7'])], 1, NOW).map((x) => x.id)).toEqual(['ci']);
+    // A handed-off session is never opened again: its project runs in the new session.
+    expect(workQueue(w.outputDir, [session('off', ['ZOD-7']), session('ci', ['ZOD-7'])], 4, NOW, () => '', (id) => id === 'off').map((x) => x.id)).toEqual(['ci']);
   });
 
   it('brings a pinned project back for its open to-do, after ticket work, whatever its triage says', () => {

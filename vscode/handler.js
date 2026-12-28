@@ -39,6 +39,17 @@ function claudeIcon() {
   return logo && fs.existsSync(logo) ? vscode.Uri.file(logo) : new vscode.ThemeIcon('terminal');
 }
 
+/**
+ * A PowerShell line that sets the terminal's title (OSC 0) before the command. A resumed Claude session sits
+ * idle and sets no title until its next turn, so its tab read "pwsh" among the named ones (2026-12-28); Claude's
+ * own title (with its spinner and ✳) replaces this one once it works.
+ */
+function titled(title, command) {
+  const clean = String(title ?? '').replace(/[\u0000-\u001f\u007f"'`$;|&<>(){}\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!clean || process.platform !== 'win32') return command;
+  return `Write-Host -NoNewline "$([char]27)]0;${clean}$([char]7)"; ${command}`;
+}
+
 /** A Claude-looking terminal in `cwd` running one jirallm command. */
 function run(cwd, command) {
   // No name: a named terminal's tab keeps that name, while an unnamed one shows the title Claude
@@ -233,7 +244,7 @@ exports.handleUri = async (api, uri) => {
           vscode.window.showErrorMessage(`jirallm: not a Claude session id: ${id}`);
           return;
         }
-        run(cwd, `jirallm resume ${id}`);
+        run(cwd, titled(q.get('title'), `jirallm resume ${id}`));
       }
     }
   }
