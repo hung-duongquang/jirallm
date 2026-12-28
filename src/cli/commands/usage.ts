@@ -65,6 +65,66 @@ export function personalSessionIds(sessionsDir = path.join(os.tmpdir(), 'jirallm
   return ids;
 }
 
+/*
+ * Usage records per transcript, kept between calls (2026-12-28): every check re-read every transcript (gigabytes,
+ * one session alone over 100 MB) and the ui's work queue took minutes. A file is read again only from where it
+ * was read up to (transcripts only grow); a smaller file (rewritten) is read whole.
+ */
+type FileUsage = { bytes: number; ids: string[]; at: number[]; units: number[] };
+const fileUsage = new Map<string, FileUsage>();
+
+function parseUsage(text: string, into: FileUsage): void {
+  for (const line of text.split('\n')) {
+    if (!line.includes('"usage"')) continue;
+    let r: { timestamp?: string; requestId?: string; message?: { id?: string; model?: string; usage?: Usage } };
+    try {
+      r = JSON.parse(line) as typeof r;
+    } catch {
+      continue;
+    }
+    const m = r.message;
+    if (!m?.usage || !r.timestamp) continue;
+    const at = Date.parse(r.timestamp);
+    if (Number.isNaN(at)) continue;
+    into.ids.push(`${m.id ?? ''}${r.requestId ?? ''}`);
+    into.at.push(at);
+    into.units.push(unitsOf(m.usage, m.model));
+  }
+}
+
+/** The usage records of one transcript, read on from where the last call stopped; undefined when unreadable. */
+function usageOfFile(p: string, size: number): FileUsage | undefined {
+  let cached = fileUsage.get(p);
+  if (cached && cached.bytes === size) return cached;
+  if (!cached || size < cached.bytes) cached = { bytes: 0, ids: [], at: [], units: [] };
+  let fd: number | undefined;
+  try {
+    fd = openSync(p, 'r');
+    const buf = Buffer.alloc(size - cached.bytes);
+    const n = readSync(fd, buf, 0, buf.length, cached.bytes);
+    // Whole lines only: a last line still being written is read next time. One that already parses (a file not
+    // ending in a newline) counts now.
+    let end = n > 0 ? buf.lastIndexOf(10, n - 1) + 1 : 0;
+    if (end < n) {
+      try {
+        JSON.parse(buf.subarray(end, n).toString('utf8'));
+        end = n;
+      } catch {
+        // Unfinished: next time.
+      }
+    }
+    if (!end) return cached;
+    parseUsage(buf.subarray(0, end).toString('utf8'), cached);
+    cached.bytes += end;
+    fileUsage.set(p, cached);
+    return cached;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Units per local day in the logs below `dirs` (recursively), from `sinceMs` up to `untilMs`; `skip`: session ids left out. */
 export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity, skip?: Set<string>): Record<string, number> {
   const byDay: Record<string, number> = {};
@@ -82,36 +142,25 @@ export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity, skip
       if (skip?.has(e.name.replace(/\.jsonl$/, '').toLowerCase())) continue;
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith('.jsonl')) {
+        let st;
         try {
-          if (statSync(p).mtimeMs < sinceMs) continue;
+          st = statSync(p);
         } catch {
           continue;
         }
-        let text: string;
-        try {
-          text = readFileSync(p, 'utf8');
-        } catch {
-          continue;
-        }
-        for (const line of text.split('\n')) {
-          if (!line.includes('"usage"')) continue;
-          let r: { timestamp?: string; requestId?: string; message?: { id?: string; model?: string; usage?: Usage } };
-          try {
-            r = JSON.parse(line) as typeof r;
-          } catch {
-            continue;
-          }
-          const m = r.message;
-          if (!m?.usage || !r.timestamp) continue;
-          const at = Date.parse(r.timestamp);
+        if (st.mtimeMs < sinceMs) continue;
+        const u = usageOfFile(p, st.size);
+        if (!u) continue;
+        for (let i = 0; i < u.at.length; i++) {
+          const at = u.at[i]!;
           if (!(at >= sinceMs && at <= untilMs)) continue;
-          const id = `${m.id ?? ''}${r.requestId ?? ''}`;
+          const id = u.ids[i]!;
           if (id) {
             if (seen.has(id)) continue;
             seen.add(id);
           }
           const day = localDay(at);
-          byDay[day] = (byDay[day] ?? 0) + unitsOf(m.usage, m.model);
+          byDay[day] = (byDay[day] ?? 0) + u.units[i]!;
         }
       }
     }
@@ -1028,15 +1077,27 @@ export function prepLevel(opts: { now?: number; file?: string } = {}): Headroom[
 }
 
 /** Why jirallm must not start this pinned project now ('' = go ahead). Never throws. */
+const overCache = new Map<string, { at: number; v: string }>();
+/** How long a real-files answer of overBudget is reused: the work queue asks it for every session of a folder. */
+const OVER_CACHE_MS = 60_000;
+
 export function overBudget(folder: string | undefined, opts: { now?: number; root?: string; file?: string; limits?: string; cache?: string } = {}): string {
   if (!folder) return '';
+  const real = opts.root === undefined && opts.file === undefined && opts.limits === undefined && opts.cache === undefined;
+  const now = opts.now ?? Date.now();
+  const hit = real ? overCache.get(folder) : undefined;
+  if (hit && Math.abs(now - hit.at) < OVER_CACHE_MS) return hit.v;
+  let v = '';
   try {
-    if (!Object.keys(readBudgets(opts.file).caps).length) return '';
-    const g = gate(folder, opts);
-    return g.over ? g.line.replace(/^OVER BUDGET: /, '') : '';
+    if (Object.keys(readBudgets(opts.file).caps).length) {
+      const g = gate(folder, opts);
+      v = g.over ? g.line.replace(/^OVER BUDGET: /, '') : '';
+    }
   } catch {
-    return '';
+    v = '';
   }
+  if (real) overCache.set(folder, { at: now, v });
+  return v;
 }
 
 /** `jirallm usage` */
@@ -1131,8 +1192,26 @@ export function burnByHourOfDay(samples: LimitSample[], now = Date.now(), days =
  */
 export type DayJobEstimate = { weekdayPct: number; weekendPct: number; weekdayAvgPct?: number; weekdayHighPct?: number; weekdays: number; source: 'measured' | 'fallback'; unitsPerPercent?: number };
 
+/*
+ * The estimate reads 14 days of every transcript (tens of seconds). The gate asks for it on every check, and
+ * Get back to work checks each pinned session: with a dozen side-income sessions the ui's work queue took
+ * two minutes a refresh and its question bar and Slack list stopped updating (2026-12-28). It changes slowly:
+ * kept for DAY_JOB_CACHE_MS when read from the real files.
+ */
+const DAY_JOB_CACHE_MS = 15 * 60_000;
+const dayJobCache = new Map<string, { at: number; e: DayJobEstimate }>();
+
 export function dayJobEstimate(folder: string, opts: { now?: number; root?: string; limits?: string; file?: string } = {}): DayJobEstimate {
   const now = opts.now ?? Date.now();
+  const real = opts.root === undefined && opts.limits === undefined && opts.file === undefined;
+  const hit = real ? dayJobCache.get(folder) : undefined;
+  if (hit && Math.abs(now - hit.at) < DAY_JOB_CACHE_MS) return hit.e;
+  const e = measureDayJob(folder, now, opts);
+  if (real) dayJobCache.set(folder, { at: now, e });
+  return e;
+}
+
+function measureDayJob(folder: string, now: number, opts: { root?: string; limits?: string; file?: string }): DayJobEstimate {
   const samples = readLimitSamples(opts.limits);
   const upp = unitsPerPercentHistory(samples, opts.root)?.unitsPerPercent ?? readBudgets(opts.file).unitsPerPercent;
   if (!upp) return { weekdayPct: DAY_JOB_FALLBACK_WEEKDAY_PCT / usageMultiplier(now), weekendPct: 0, weekdays: 0, source: 'fallback' };
