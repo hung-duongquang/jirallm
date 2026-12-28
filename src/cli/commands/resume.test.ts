@@ -84,7 +84,6 @@ describe('lastOpenIds', () => {
 describe('Remote Control', () => {
   it('adds --remote-control with a shell-safe name only when asked', () => {
     expect(claudeResumeCommand('abc')).toBe('claude --resume abc');
-    expect(claudeResumeCommand('abc', undefined, 'Review prep: PR #3892 "x" · #c937')).toBe('claude --resume abc --name "Review prep: PR #3892 x · #c937"');
     expect(claudeResumeCommand('abc', '/jirallm:implement ZOD-4455 "x" & del')).toBe('claude --resume abc --remote-control "jirallm:implement ZOD-4455 x del"');
     expect(remoteControlName('còn này anh')).toBe('còn này anh');
   });

@@ -350,14 +350,9 @@ export function remoteControlName(title: string): string {
   return title.replace(/[^\p{L}\p{N} .,:#()_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'claude';
 }
 
-/**
- * The command line that resumes a session, with Remote Control when asked for. `name`: its title, so Claude
- * sets the terminal title at once; resumed without it, an idle session's VS Code tab read "pwsh" (2026-12-28).
- */
-export function claudeResumeCommand(id: string, remoteName?: string, name?: string): string {
-  // Keeps the " · #tag" ending jirallm names sessions with.
-  const named = name ? ` --name "${name.replace(/[^\p{L}\p{N} .,:#()_·-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)}"` : '';
-  return remoteName ? `claude --resume ${id}${named} --remote-control "${remoteControlName(remoteName)}"` : `claude --resume ${id}${named}`;
+/** The command line that resumes a session, with Remote Control when asked for. */
+export function claudeResumeCommand(id: string, remoteName?: string): string {
+  return remoteName ? `claude --resume ${id} --remote-control "${remoteControlName(remoteName)}"` : `claude --resume ${id}`;
 }
 
 /** The jira-export folder of a session: --output-dir, else the one in its folder or the current one. */
@@ -493,8 +488,7 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   const { resumePrompt, takeWakePrompt } = await import('./autoReopen.js');
   const prompt = resumePrompt(takeWakePrompt(id, sessionsDir), pinned(id));
   const wake = prompt ? ` "${prompt}"` : '';
-  const title = read(path.join(sessionsDir, `${id}.title`)) || openSessions(sessionsDir).find((o) => o.id === id)?.title || '';
-  const child = spawn(claudeResumeCommand(id, remoteName, title) + wake, { cwd, stdio: 'inherit', shell: true });
+  const child = spawn(claudeResumeCommand(id, remoteName) + wake, { cwd, stdio: 'inherit', shell: true });
   await new Promise<void>((resolve) => {
     child.on('exit', (code) => {
       dropResuming();

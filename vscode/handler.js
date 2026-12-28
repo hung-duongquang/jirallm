@@ -39,23 +39,13 @@ function claudeIcon() {
   return logo && fs.existsSync(logo) ? vscode.Uri.file(logo) : new vscode.ThemeIcon('terminal');
 }
 
-/**
- * A PowerShell line that sets the terminal's title (OSC 0) before the command. A resumed Claude session sits
- * idle and sets no title until its next turn, so its tab read "pwsh" among the named ones (2026-12-28); Claude's
- * own title (with its spinner and ✳) replaces this one once it works.
- */
-function titled(title, command) {
-  const clean = String(title ?? '').replace(/[\u0000-\u001f\u007f"'`$;|&<>(){}\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-  if (!clean || process.platform !== 'win32') return command;
-  return `Write-Host -NoNewline "$([char]27)]0;${clean}$([char]7)"; ${command}`;
-}
-
-/** A Claude-looking terminal in `cwd` running one jirallm command. */
-function run(cwd, command) {
+/** A Claude-looking terminal in `cwd` running one jirallm command; `name`: a fixed tab name. */
+function run(cwd, command, name) {
   // No name: a named terminal's tab keeps that name, while an unnamed one shows the title Claude
   // keeps setting (its session title with a spinner while it works, ✳ while it waits), like a
   // terminal where `claude` was typed by hand.
   const terminal = vscode.window.createTerminal({
+    ...(name && { name }),
     cwd: cwd && fs.existsSync(cwd) ? cwd : undefined,
     iconPath: claudeIcon(),
   });
@@ -244,7 +234,11 @@ exports.handleUri = async (api, uri) => {
           vscode.window.showErrorMessage(`jirallm: not a Claude session id: ${id}`);
           return;
         }
-        run(cwd, titled(q.get('title'), `jirallm resume ${id}`));
+        // A resumed session sets no tab title (Claude sets one only for a new session; neither an OSC title
+        // written first nor --name changed that): its tab read "pwsh" (2026-12-28). It gets the session's name,
+        // fixed, without the ✳/spinner a new session's tab shows.
+        const title = String(q.get('title') ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
+        run(cwd, `jirallm resume ${id}`, title || undefined);
       }
     }
   }
