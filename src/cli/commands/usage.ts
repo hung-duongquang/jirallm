@@ -9,7 +9,7 @@
  * `usage --calibrate` has stored units per % (the % /usage shows).
  * Only pinned projects are held back by a cap; ticket sessions never are.
  */
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { modelAdvice, readUsageScreen } from './modelAdvice.js';
@@ -73,6 +73,45 @@ export function personalSessionIds(sessionsDir = path.join(os.tmpdir(), 'jirallm
 type FileUsage = { bytes: number; ids: string[]; at: number[]; units: number[] };
 const fileUsage = new Map<string, FileUsage>();
 
+/*
+ * The same records on disk (2026-12-28): the scheduled `watch --quiet` is a new process every minute, so with only
+ * the map above each run read a week of transcripts again (3.9 GB a minute, plus the virus scanner on top) and the
+ * laptop ran hot all day. Raise the version when unitsOf or parseUsage changes: the units are stored, not the tokens.
+ */
+const USAGE_CACHE_VERSION = 1;
+/** Written only after this much was read: re-reading the last few MB costs less than writing the file each minute. */
+const USAGE_CACHE_MIN_READ = 16 * 1024 * 1024;
+export const usageCacheFile = () => path.join(os.homedir(), '.config', 'jirallm', 'usage-cache.json');
+let cacheLoaded = false;
+let unsavedBytes = 0;
+
+const isFileUsage = (u: Partial<FileUsage> | null | undefined): u is FileUsage =>
+  typeof u?.bytes === 'number' && Array.isArray(u.ids) && Array.isArray(u.at) && Array.isArray(u.units) && u.ids.length === u.at.length && u.at.length === u.units.length;
+
+/** Adds the stored records of files this process has not read yet; a missing, damaged or older cache is ignored. */
+export function loadUsageCache(file = usageCacheFile(), into = fileUsage): void {
+  try {
+    const c = JSON.parse(readFileSync(file, 'utf8')) as { version?: number; files?: Record<string, Partial<FileUsage>> };
+    if (c.version !== USAGE_CACHE_VERSION) return;
+    for (const [p, u] of Object.entries(c.files ?? {})) if (!into.has(p) && isFileUsage(u)) into.set(p, u);
+  } catch {
+    // Read from the transcripts again.
+  }
+}
+
+/** Stores the records of the transcripts that still exist, in one rename so that a reader never sees half a file. */
+export function saveUsageCache(file = usageCacheFile(), from = fileUsage): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const files = Object.fromEntries([...from].filter(([p]) => existsSync(p)));
+    writeFileSync(tmp, JSON.stringify({ version: USAGE_CACHE_VERSION, files }));
+    renameSync(tmp, file);
+  } catch {
+    rmSync(tmp, { force: true }); // Another run had it open: saved next time.
+  }
+}
+
 function parseUsage(text: string, into: FileUsage): void {
   for (const line of text.split('\n')) {
     if (!line.includes('"usage"')) continue;
@@ -116,6 +155,7 @@ function usageOfFile(p: string, size: number): FileUsage | undefined {
     if (!end) return cached;
     parseUsage(buf.subarray(0, end).toString('utf8'), cached);
     cached.bytes += end;
+    unsavedBytes += end;
     fileUsage.set(p, cached);
     return cached;
   } catch {
@@ -127,6 +167,12 @@ function usageOfFile(p: string, size: number): FileUsage | undefined {
 
 /** Units per local day in the logs below `dirs` (recursively), from `sinceMs` up to `untilMs`; `skip`: session ids left out. */
 export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity, skip?: Set<string>): Record<string, number> {
+  // Only Claude Code's own logs are stored, not the folders tests make.
+  const stored = dirs.some((d) => path.dirname(d) === claudeProjectsDir());
+  if (stored && !cacheLoaded) {
+    cacheLoaded = true;
+    loadUsageCache();
+  }
   const byDay: Record<string, number> = {};
   const seen = new Set<string>();
   const walk = (dir: string) => {
@@ -166,6 +212,10 @@ export function usageByDay(dirs: string[], sinceMs = 0, untilMs = Infinity, skip
     }
   };
   for (const d of dirs) walk(d);
+  if (stored && unsavedBytes >= USAGE_CACHE_MIN_READ) {
+    unsavedBytes = 0;
+    saveUsageCache();
+  }
   return byDay;
 }
 

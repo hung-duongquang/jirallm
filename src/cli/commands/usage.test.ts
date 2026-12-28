@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // These tests pace the week over all its hours; the working-hours pace has its own test.
 process.env.JIRALLM_WORK_HOURS = '0-24';
-import { normalStop, overdriveDeadline, agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
+import { loadUsageCache, saveUsageCache, normalStop, overdriveDeadline, agentAdvice, setOverdrive, burnRate, weekElapsed, workMs, autoCaps, calibrate, headroom, encodeFolder, gate, overBudget, paceAllowance, paceCheck, parseCap, readLimitSamples, recordRateLimits, setBudget, unitsOf, unitsPerPercentFromSamples, usageReport } from './usage.js';
 
 const NOW = new Date('2026-12-17T15:00:00').getTime();
 const rec = (at: number, id: string, usage: object, model = 'claude-opus-5-5', requestId = 'r') =>
@@ -72,6 +72,44 @@ describe('usage', () => {
     expect(parseCap('500k')).toBe('500000');
     expect(parseCap('5%')).toBe('5%');
     expect(() => parseCap('lots')).toThrow(/Not a cap/);
+  });
+});
+
+describe('usage cache on disk', () => {
+  const setup = () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'jirallm-usage-cache-'));
+    const kept = path.join(dir, 'kept.jsonl');
+    const gone = path.join(dir, 'gone.jsonl');
+    writeFileSync(kept, 'x');
+    writeFileSync(gone, 'x');
+    const u = { bytes: 1, ids: ['m1r'], at: [NOW], units: [1500.5] };
+    return { dir, kept, gone, u, file: path.join(dir, 'sub', 'usage-cache.json'), map: new Map([[kept, u], [gone, u]]) };
+  };
+
+  it('gives the next process the same records, without deleted transcripts or a left-over temp file', () => {
+    const s = setup();
+    rmSync(s.gone);
+    saveUsageCache(s.file, s.map);
+    const next: typeof s.map = new Map();
+    loadUsageCache(s.file, next);
+    expect([...next]).toEqual([[s.kept, s.u]]);
+    expect(readdirSync(path.dirname(s.file))).toEqual(['usage-cache.json']);
+  });
+
+  it('keeps what this process already read, and ignores a damaged or other-version cache', () => {
+    const s = setup();
+    saveUsageCache(s.file, s.map);
+    const newer = { bytes: 9, ids: [], at: [], units: [] };
+    const own: typeof s.map = new Map([[s.kept, newer]]);
+    loadUsageCache(s.file, own);
+    expect(own.get(s.kept)).toBe(newer);
+    for (const bad of ['{"version":1,"files":', '{"version":0,"files":{"a":{"bytes":1,"ids":[],"at":[],"units":[]}}}', '{"version":1,"files":{"a":{"bytes":1,"ids":["x"],"at":[],"units":[]},"b":null}}']) {
+      writeFileSync(s.file, bad);
+      const empty: typeof s.map = new Map();
+      loadUsageCache(s.file, empty);
+      expect(empty.size).toBe(0);
+    }
+    expect(existsSync(s.file)).toBe(true);
   });
 });
 

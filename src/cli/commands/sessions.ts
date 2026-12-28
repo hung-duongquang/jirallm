@@ -351,7 +351,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     out.push({
       id,
       // The name the user sees on the terminal tab first, so a session is named alike everywhere.
-      title: (transcript ? byFile(transcript, 'title', shownTitle) : '') || read(path.join(sessionsDir, `${id}.title`)) || (transcript ? firstPrompt(transcript) : ''),
+      title: (transcript ? byFile(transcript, 'title', shownTitle) : '') || read(path.join(sessionsDir, `${id}.title`)) || (transcript ? byFile(transcript, 'prompt', firstPrompt) : ''),
       keys,
       monitor,
       live,
@@ -367,7 +367,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
       ...(ack && { readAt: ack.at }),
       ...(asksOf(id, sessionsDir) && { asks: asksOf(id, sessionsDir) }),
       ...(pinned && { project: true }),
-      ...(!running && transcript && endsMidTurn(transcript) && { midTurn: true }),
+      ...(!running && transcript && byFile(transcript, 'midTurn', (f) => (endsMidTurn(f) ? '1' : '')) && { midTurn: true }),
       deliveries: log
         .slice(-30)
         .reverse()

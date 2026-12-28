@@ -43,7 +43,8 @@ let port = 4321;
 // The session list for the GET endpoints, shared for a few seconds: every open page polls it (every 3 s on the
 // sessions view) and a listing reads all transcripts, so overlapping polls kept the server busy for good
 // (2026-12-21: 26 s for the page itself). Any POST clears it, so an action shows at once.
-const SESSIONS_TTL_MS = 4000;
+// 10 s since 2026-12-28: with 128 sessions a listing took 0.7 s, so every 4 s was a sixth of a core all day.
+const SESSIONS_TTL_MS = 10_000;
 const sessionsCache = new Map();
 function cachedSessions(outputDir) {
   const hit = sessionsCache.get(outputDir);

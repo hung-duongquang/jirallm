@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance
+
+- The scheduled `watch` no longer reads a week of transcripts again every minute (3.4 GB a run here): the parsed
+  token use is kept in `~/.config/jirallm/usage-cache.json`, and only what was added is read.
+- `jirallm ui`: the session list reads a transcript's first prompt and end again only when the file changed, and is
+  rebuilt at most every 10 s (was 4 s); an action still shows at once.
+
 ### Security
 
 - `jirallm ui`: `POST /api/open` only opens folders. It checked only that the path existed, so a path to a
