@@ -350,6 +350,15 @@ export function remoteControlName(title: string): string {
   return title.replace(/[^\p{L}\p{N} .,:#()_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'claude';
 }
 
+/**
+ * The arguments that resume a session, for spawning claude itself. Through a shell (cmd.exe /c) a resumed
+ * session's title never reached its VS Code tab, which read "pwsh"; new sessions, started without one, show
+ * theirs (2026-12-28).
+ */
+export function claudeResumeArgs(id: string, remoteName?: string, prompt?: string): string[] {
+  return ['--resume', id, ...(remoteName ? ['--remote-control', remoteControlName(remoteName)] : []), ...(prompt ? [prompt] : [])];
+}
+
 /** The command line that resumes a session, with Remote Control when asked for. */
 export function claudeResumeCommand(id: string, remoteName?: string): string {
   return remoteName ? `claude --resume ${id} --remote-control "${remoteControlName(remoteName)}"` : `claude --resume ${id}`;
@@ -487,8 +496,7 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   // A pinned project also sets its timers up again: they did not survive the close.
   const { resumePrompt, takeWakePrompt } = await import('./autoReopen.js');
   const prompt = resumePrompt(takeWakePrompt(id, sessionsDir), pinned(id));
-  const wake = prompt ? ` "${prompt}"` : '';
-  const child = spawn(claudeResumeCommand(id, remoteName) + wake, { cwd, stdio: 'inherit', shell: true });
+  const child = spawn('claude', claudeResumeArgs(id, remoteName, prompt || undefined), { cwd, stdio: 'inherit' });
   await new Promise<void>((resolve) => {
     child.on('exit', (code) => {
       dropResuming();
