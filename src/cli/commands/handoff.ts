@@ -8,9 +8,10 @@
  * and reads HANDOFF.md first; the old one is unpinned, marked done and closed.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findTranscript, runningBackgroundTasks } from '../../lib/backgroundTasks.js';
 import { closeUri, extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { newSessionUri, savePrompt, newPromptsDir } from './newSession.js';
 import { openJirallmWindow } from './resume.js';
@@ -110,20 +111,9 @@ export function coldHandoffNote(id: string, cwd: string, transcript: string, ses
 }
 
 /** The transcript of a session, for its title. */
-function transcriptOf(id: string): string {
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  try {
-    for (const dir of readdirSync(root)) {
-      const file = path.join(root, dir, `${id}.jsonl`);
-      if (existsSync(file)) return file;
-    }
-  } catch {
-    // No projects folder.
-  }
-  return '';
-}
+const transcriptOf = (id: string) => findTranscript(id);
 
-export type HandoffOptions = { cwd: string; note?: string; /** The old session is not running: no note update was asked, nothing to close. */ cold?: boolean; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string };
+export type HandoffOptions = { cwd: string; note?: string; /** The old session is not running: no note update was asked, nothing to close. */ cold?: boolean; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string; /** The old session's background tasks still running (runningBackgroundTasks). */ background?: (id: string) => string[] };
 
 /** Starts the new session and closes the old one; returns what it did. */
 export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<string> {
@@ -147,6 +137,11 @@ export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<s
   if (opts.cold) return `#${oldId.slice(0, 4)} (closed, too long to resume) handed off to #${newId.slice(0, 4)} "${name}" (moved: ${moved.join(', ') || 'nothing'})`;
   // The old session is still ending its turn: /exit once it is idle.
   await new Promise((r) => setTimeout(r, opts.closeAfterMs ?? 20_000));
+  const done = `#${oldId.slice(0, 4)} handed off to #${newId.slice(0, 4)} "${name}" (moved: ${moved.join(', ') || 'nothing'})`;
+  // /exit with background work running stops on Claude Code's "Background work is running" menu. Leave
+  // it: the old session is marked done, so auto-close ends it once its work is finished.
+  const busy = (opts.background ?? ((id) => runningBackgroundTasks(id)))(oldId);
+  if (busy.length) return `${done}; #${oldId.slice(0, 4)} stays open until its ${busy.length} background task(s) finish`;
   if (opts.open || extensionAvailable()) open(closeUri(oldId, { handoff: true }));
-  return `#${oldId.slice(0, 4)} handed off to #${newId.slice(0, 4)} "${name}" (moved: ${moved.join(', ') || 'nothing'})`;
+  return done;
 }

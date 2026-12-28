@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runningBackgroundTasks } from '../../lib/backgroundTasks.js';
 import { closeUri, extensionAvailable, installExtension, openUri } from '../../lib/vscodeExtension.js';
 import { claudeSessions, type SessionOverview } from './sessions.js';
 
@@ -34,7 +35,7 @@ export function sessionsToClose(sessions: SessionOverview[], now: number, opts: 
 }
 
 /** One watch round: asks VS Code to end the sessions to close; returns log lines. */
-export function autoCloseSessions(outputDir: string, opts: { sessionsDir?: string; now?: number; open?: (uri: string) => void } = {}): string[] {
+export function autoCloseSessions(outputDir: string, opts: { sessionsDir?: string; now?: number; open?: (uri: string) => void; background?: (id: string) => string[] } = {}): string[] {
   const now = opts.now ?? Date.now();
   const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
   const stateFile = path.join(outputDir, STATE);
@@ -44,7 +45,9 @@ export function autoCloseSessions(outputDir: string, opts: { sessionsDir?: strin
   } catch {
     tried = {};
   }
-  const due = sessionsToClose(claudeSessions(outputDir, 7, sessionsDir, now), now).filter((c) => !(now - (tried[c.session.id] ?? 0) < RETRY_MS));
+  const background = opts.background ?? ((id: string) => runningBackgroundTasks(id));
+  // Background work still running: /exit would stop on Claude Code's "Background work is running" menu.
+  const due = sessionsToClose(claudeSessions(outputDir, 7, sessionsDir, now), now).filter((c) => !(now - (tried[c.session.id] ?? 0) < RETRY_MS) && !background(c.session.id).length);
   if (!due.length) return [];
   if (!opts.open && (!extensionAvailable() || installExtension())) return [];
   const lines: string[] = [];
