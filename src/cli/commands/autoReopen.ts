@@ -14,6 +14,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, unlink
 import os from 'node:os';
 import path from 'node:path';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
+import { isDayOff } from './dayOff.js';
 import { AUTO_REOPEN_STATE, closedSessionNews, stampOf, type ClosedNews } from './closedSessions.js';
 import { openJirallmWindow } from './resume.js';
 import { sessionCwd } from './notify.js';
@@ -188,7 +189,9 @@ export function autoReopenSessions(
   };
   // A review-prep session waits for working hours: its news (an author's push, a comment) keeps until morning.
   const offHours = workMs(now, now + 60_000) === 0;
-  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !startedLately(n.id) && !holds(n.id, n.title, n.cwd) && !(offHours && /^Review prep:/.test(n.title)));
+  // A day off: news only for pinned projects; the rest keeps until the next workday.
+  const dayOff = isDayOff(now);
+  const news = closedSessionNews(outputDir, sessionsDir, now, since).filter((n) => !(dayOff && !projects.has(n.id)) && !startedLately(n.id) && !holds(n.id, n.title, n.cwd) && !(offHours && /^Review prep:/.test(n.title)));
   // A session whose news is gone (it ran, or the news was handed over) may be reopened for new news.
   const withNews = new Set(news.map((n) => n.id));
   for (const id of Object.keys(opened)) if (!withNews.has(id)) delete opened[id];

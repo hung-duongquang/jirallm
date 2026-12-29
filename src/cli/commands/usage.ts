@@ -12,6 +12,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDayOff, readDaysOff } from './dayOff.js';
 import { modelAdvice, readUsageScreen } from './modelAdvice.js';
 import { expectedOnHours, patternLines, presenceFile, presenceProfile, PRESENCE_DAYS, readPresence } from './presence.js';
 import { workloadFactor } from './workload.js';
@@ -479,12 +480,13 @@ export function workHours(): { start: number; end: number; weekends: boolean } {
 /** Working milliseconds between two times. */
 export function workMs(from: number, to: number, hours = workHours()): number {
   let total = 0;
+  const off = readDaysOff();
   for (let t = from; t < to; ) {
     const d = new Date(t);
     const next = new Date(d);
     next.setHours(24, 0, 0, 0);
     const dayEnd = Math.min(next.getTime(), to);
-    if (hours.weekends || (d.getDay() !== 0 && d.getDay() !== 6)) {
+    if (hours.weekends || (d.getDay() !== 0 && d.getDay() !== 6 && !isDayOff(t, off))) {
       const open = new Date(d).setHours(hours.start, 0, 0, 0);
       const close = new Date(d).setHours(hours.end, 0, 0, 0);
       total += Math.max(0, Math.min(dayEnd, close) - Math.max(t, open));
@@ -813,7 +815,7 @@ export function fallbackDayJobReserve(now: number, resets: number): number {
     const end = new Date(d);
     end.setHours(24, 0, 0, 0);
     const until = Math.min(end.getTime(), resets);
-    if (d.getDay() !== 0 && d.getDay() !== 6) pct += ((until - t) / DAY_MS) * DAY_JOB_FALLBACK_WEEKDAY_PCT / usageMultiplier(t);
+    if (d.getDay() !== 0 && d.getDay() !== 6 && !isDayOff(t)) pct += ((until - t) / DAY_MS) * DAY_JOB_FALLBACK_WEEKDAY_PCT / usageMultiplier(t);
     t = until;
   }
   return pct;
@@ -827,7 +829,7 @@ export function dayJobReserve(a: AutoCaps, now: number, resets: number, factor: 
     end.setHours(24, 0, 0, 0);
     const until = Math.min(end.getTime(), resets);
     const part = (until - t) / DAY_MS;
-    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const weekend = d.getDay() === 0 || d.getDay() === 6 || isDayOff(t); // A day off is used like a weekend day.
     // A promotion's multiplier: the same work costs fewer points.
     units += (part * (weekend ? a.otherWeekend : a.otherWeekday * factor)) / usageMultiplier(t);
     t = until;
@@ -935,6 +937,18 @@ export function cpuBusy(ms = 400): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Free memory below which no new local heavy work should start. */
+export const LOW_MEMORY_GB = 10;
+
+/**
+ * For the gate: what to leave alone while little memory is free, '' otherwise. Agents run remotely; renders and
+ * containers do not (2026-12-29: six render containers took a 48 GB laptop to 7 GB free).
+ */
+export function memoryAdvice(free = os.freemem()): string {
+  const gb = free / 2 ** 30;
+  return gb < LOW_MEMORY_GB ? `MEMORY: ${gb.toFixed(1)} GB free: start no new render, Docker container or test suite until ${LOW_MEMORY_GB} GB is free; let the running ones finish` : '';
 }
 
 /** How many agents to run, against the ones running now: more when behind the pace, fewer when ahead or the computer is busy. */
@@ -1190,6 +1204,8 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
       // Which model the ramp work should use: one whose own weekly allowance is spare (the /usage screen).
       console.log(modelAdvice(readUsageScreen(), readLimitSamples().at(-1)?.weekResets).line);
     }
+    const memory = memoryAdvice();
+    if (memory) console.log(memory);
     return g.over ? 2 : 0;
   }
   const r = usageReport(folder, { days: opts.days ? Number(opts.days) : undefined });
@@ -1303,7 +1319,7 @@ export function reserveFromEstimate(e: DayJobEstimate, now: number, resets: numb
     const end = new Date(d);
     end.setHours(24, 0, 0, 0);
     const until = Math.min(end.getTime(), resets);
-    const weekend = d.getDay() === 0 || d.getDay() === 6;
+    const weekend = d.getDay() === 0 || d.getDay() === 6 || isDayOff(t); // A day off is used like a weekend day.
     // A different multiplier that day (a promotion ending): the same work costs more or less of the week.
     pct += ((until - t) / DAY_MS) * (weekend ? e.weekendPct : e.weekdayPct * factor) * (usageMultiplier(now) / usageMultiplier(t));
     t = until;

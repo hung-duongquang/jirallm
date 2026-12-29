@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `jirallm dayoff [today|tomorrow|YYYY-MM-DD]`: a day off counts no working hours in the usage budget and keeps
+  nothing for the day job, and the watch starts no review prep, Slack triage or work sessions; pinned projects go on.
+- `jirallm usage --gate` says when little memory is free, so a project starts no new render or container.
+
 ### Fixed
 
 - A pinned project no longer stands still when its handoff command is lost (an upgrade replacing the CLI at that

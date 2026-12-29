@@ -8,6 +8,7 @@ import { JiraExporter } from '../../lib/exporter.js';
 import { writeFileAtomic } from '../../lib/safePath.js';
 import { JiraClient, jiraMillis, latestCommentUpdate, type JqlIssue } from '../../lib/jiraClient.js';
 import { exportSlackThread, hasSlackToken, isDirectMessage, lastEditOf, loadSlackAuth, parseSlackUrl, reactionEmoji, reactionKeys, SlackClient, threadFrontmatter, type SlackMessage } from '../../lib/slack.js';
+import { isDayOff } from './dayOff.js';
 import { isRunning } from './resume.js';
 import { runChanges as actionRunChanges } from './runWatch.js';
 import { involvedPrChanges } from './involvedPrs.js';
@@ -535,7 +536,8 @@ async function forMeChanges(outputDir: string, profile: ResolvedProfile): Promis
  * those go to a background  (a headless Claude reads them; it toasts what it did, or nothing for chat).
  */
 function surfaceTags(outputDir: string, tags: SlackTag[], autoHandle?: boolean): void {
-  if (!autoHandle) return toastTags(outputDir, tags);
+  // On a day off nothing is triaged: a tag still open is on the next workday (pendingTriage).
+  if (!autoHandle || isDayOff()) return toastTags(outputDir, tags);
   // A tag in a thread the user dismissed: a toast like any mention, but no session.
   toastTags(outputDir, tags.filter((t) => t.routedTo || t.muted));
   // Also recent tags nobody handled yet: one that came in while auto-handle was off (or just before it
@@ -1396,7 +1398,7 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       // The day job's load (open tickets, reviews asked), for how much a pinned side project may use (usage.ts headroom).
       if (!opts.dryRun) await (await import('./workload.js')).recordWorkload(profile);
       // Spare room in the week (level ramp): prepare a waiting review in a session of its own (reviewPrep.ts).
-      if (opts.autoReopen && !opts.dryRun) {
+      if (opts.autoReopen && !opts.dryRun && !isDayOff()) {
         const { reviewPrepRound, slackAskedPrs } = await import('./reviewPrep.js');
         const { prepLevel } = await import('./usage.js');
         let asked = new Set<string>();

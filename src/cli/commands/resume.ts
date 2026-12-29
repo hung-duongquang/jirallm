@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extensionAvailable, installExtension, openUri, resumeUri } from '../../lib/vscodeExtension.js';
+import { isDayOff } from './dayOff.js';
 import { KEEP, sessionTriage, VERDICT_LABEL, type Triage, type Verdict } from './sessionTriage.js';
 import { firstPrompt, shownTitle } from './sessions.js';
 import { sessionKeys } from './statusLine.js';
@@ -442,7 +443,9 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
     if (!list.length) return console.log('No Claude sessions left open.');
     const last = lastOpenIds(list, (s) => isRunning(s, sessionsDir));
     if (opts.last) {
-      const down = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id) || projectLeftOpen(s.id, sessionsDir)));
+      // A day off: only the pinned projects; work sessions stay marked open for the next workday.
+      const work = opts.all || !isDayOff();
+      const down = list.filter((s) => (work || pinned(s.id)) && !isRunning(s.id, sessionsDir) && (!last || last.has(s.id) || projectLeftOpen(s.id, sessionsDir)));
       // Only what needs you or is in progress, unless --all: news for the others reopens them (closed-sessions toast).
       const judged = down.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) }));
       const due = judged.filter((j) => opts.all || KEEP.has(j.t.verdict) || pinned(j.s.id)).map((j) => j.s);
@@ -465,6 +468,7 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
     return;
   }
   if (opts.ifLast) {
+    if (!opts.all && !pinned(id) && isDayOff()) return console.log(`Session ${id} is left closed: today is a day off (jirallm dayoff). jirallm resume ${id} opens it now.`);
     const last = lastOpenIds(openSessions(sessionsDir), (s) => isRunning(s, sessionsDir));
     if (last && !last.has(id) && !projectLeftOpen(id, sessionsDir)) {
       console.log(`Session ${id} was not open at the last shutdown, so it is not resumed (without --if-last it is).`);

@@ -760,6 +760,20 @@ program
   .addHelpText('after', '\nExamples:\n  $ jirallm usage --all\n  $ jirallm usage --gate --project ~/side-project\n  $ jirallm usage --calibrate 42\n  $ jirallm pin --budget-day 5% --budget-week 20%\n  $ jirallm pin --folder ~/side-project --budget auto\n');
 
 program
+  .command('dayoff [days...]')
+  .description('A day you do not work (default: today; also tomorrow or YYYY-MM-DD): the budget counts no working hours that day, and the watch starts no review prep, Slack triage or work sessions. Pinned projects go on. Ends by itself at midnight')
+  .option('--cancel', 'Work after all: remove the day(s)')
+  .option('--list', 'Show the days off set')
+  .action(async (days: string[], opts: { cancel?: boolean; list?: boolean }) => {
+    try {
+      const { runDayOff } = await import('./commands/dayOff.js');
+      console.log(runDayOff(days, opts));
+    } catch (err) {
+      exitOnError(err);
+    }
+  });
+
+program
   .command('handoff <session>')
   .description('Hand a pinned project session over to a fresh session: it starts in --cwd under the same name, reads HANDOFF.md there first, and takes over the pin, every-stop notice and follows; the old session is closed. The stop hook runs it once a project\'s conversation grows past ~150k tokens and its HANDOFF.md is updated')
   .requiredOption('--cwd <dir>', 'The project folder (holds HANDOFF.md)')
