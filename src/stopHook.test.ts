@@ -289,6 +289,8 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     stop('The handoff note is ready.', 183_000, true);
     expect(called()).toMatch(/handoff s1 --cwd .*side/);
     expect(existsSync(path.join(sessions, 's1.handoff'))).toBe(false);
+    // The request stays until the new session starts: the watch retries a lost one.
+    expect(JSON.parse(readFileSync(path.join(sessions, 's1.handoffdue'), 'utf8'))).toMatchObject({ cwd: folder, note: 'HANDOFF.md' });
   }, 90_000);
 
   it('does not ask below the size, while it asks the user something, or outside a project folder', () => {

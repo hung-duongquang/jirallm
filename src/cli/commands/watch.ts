@@ -1547,6 +1547,15 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
       // The laptop is on: one mark per round (at most every 4 min) for the overdrive plan's on/off pattern.
       (await import('./presence.js')).recordPresence();
     }
+    // A project whose handoff got lost stands still: started again whatever the other options are.
+    if (!opts.dryRun) {
+      try {
+        const { retryHandoffs } = await import('./handoff.js');
+        for (const line of await retryHandoffs()) console.log(`${stamp} handoff: ${line}`);
+      } catch (err) {
+        console.log(`${stamp} handoff: retry failed (${String(err instanceof Error ? err.message : err).split('\n')[0]})`);
+      }
+    }
     // With --auto-reopen the watch reopens what needs action itself: no toasts about closed sessions for the user.
     if (opts.closedSessions && !opts.autoReopen && !opts.dryRun) {
       // Imported here: closedSessions builds on sessions.ts, which imports this module.

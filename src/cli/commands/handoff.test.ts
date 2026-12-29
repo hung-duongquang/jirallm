@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { baseTitle, handoffPrompt, moveProjectMarks, runHandoff } from './handoff.js';
+import { baseTitle, handoffPrompt, moveProjectMarks, retryHandoffs, runHandoff } from './handoff.js';
 import { claudeArgs, savePrompt, takeArgs, takePrompt } from './newSession.js';
 
 const NEW = '0f1e2d3c-4b5a-4697-8877-665544332211';
@@ -59,6 +59,42 @@ describe('jirallm handoff', () => {
     expect(takeArgs(t2, dir)).toEqual({ name: 'P', model: 'fable' });
     expect(claudeArgs('hi', { model: 'fable' })).toEqual(['--model', 'fable', 'hi']);
     expect(takeArgs(savePrompt('hi', dir, { model: 'x; rm -rf' }), dir)).toEqual({});
+  });
+});
+
+describe('a handoff that got lost', () => {
+  const at = Date.parse('2026-12-29T00:10:54Z');
+  const setup = () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'jl-ho-'));
+    writeFileSync(path.join(dir, 'HANDOFF.md'), 'note');
+    writeFileSync(path.join(dir, 'abcd1234.project'), 'x');
+    writeFileSync(path.join(dir, 'abcd1234.handoffdue'), JSON.stringify({ at: new Date(at).toISOString(), cwd: dir, note: 'HANDOFF.md' }));
+    const opened: string[] = [];
+    const run: typeof runHandoff = (id, o) => runHandoff(id, { ...o, closeAfterMs: 1, background: () => [], open: (u) => opened.push(u) });
+    return { dir, opened, retry: (now: number) => retryHandoffs({ sessionsDir: dir, now, run }) };
+  };
+
+  it('is run again by the watch, once, after the hook had its time', async () => {
+    const { dir, opened, retry } = setup();
+    expect(await retry(at + 60_000)).toEqual([]);
+    expect((await retry(at + 3 * 60_000)).join()).toMatch(/retried: #abcd handed off to/);
+    expect(opened[0]).toMatch(/\/new\?token=/);
+    expect(existsSync(path.join(dir, 'abcd1234.handoffdue'))).toBe(false);
+    expect(await retry(at + 4 * 60_000)).toEqual([]);
+  });
+
+  it('is kept when the retry fails, and dropped when handed off already or a day old', async () => {
+    const { dir, opened, retry } = setup();
+    const due = path.join(dir, 'abcd1234.handoffdue');
+    const failed = await retryHandoffs({ sessionsDir: dir, now: at + 3 * 60_000, run: () => Promise.reject(new Error('no CLI')) });
+    expect(failed.join()).toMatch(/failed, next round again \(no CLI\)/);
+    expect(existsSync(due)).toBe(true);
+    expect(await retry(at + 25 * 3600_000)).toEqual([]);
+    expect(existsSync(due)).toBe(false);
+    const second = setup();
+    writeFileSync(path.join(second.dir, 'abcd1234.handedoff'), NEW);
+    expect(await second.retry(at + 3 * 60_000)).toEqual([]);
+    expect([...opened, ...second.opened]).toEqual([]);
   });
 });
 

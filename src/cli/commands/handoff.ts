@@ -8,7 +8,7 @@
  * and reads HANDOFF.md first; the old one is unpinned, marked done and closed.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findTranscript, runningBackgroundTasks } from '../../lib/backgroundTasks.js';
@@ -58,7 +58,41 @@ export function moveProjectMarks(oldId: string, newId: string, sessionsDir: stri
   rmSync(path.join(sessionsDir, `${oldId}.open`), { force: true });
   writeFileSync(path.join(sessionsDir, `${oldId}.finished`), now.toISOString());
   writeFileSync(path.join(sessionsDir, `${oldId}.handedoff`), newId);
+  rmSync(path.join(sessionsDir, `${oldId}.handoffdue`), { force: true });
   return moved;
+}
+
+/** The stop hook's own `jirallm handoff` gets this long before the watch takes over. */
+export const HANDOFF_RETRY_AFTER_MS = 2 * 60_000;
+/** An older request is dropped: the project moved on some other way. */
+const HANDOFF_STALE_MS = 24 * 3600_000;
+
+/**
+ * Handoffs the stop hook asked for (`<id>.handoffdue`) that never happened, run again; returns log lines. The old
+ * session deleted its timers by then, so without its successor the project does nothing (2026-12-29).
+ */
+export async function retryHandoffs(opts: { sessionsDir?: string; now?: number; run?: typeof runHandoff } = {}): Promise<string[]> {
+  const sessionsDir = opts.sessionsDir ?? path.join(os.tmpdir(), 'jirallm-sessions');
+  const now = opts.now ?? Date.now();
+  const lines: string[] = [];
+  for (const f of existsSync(sessionsDir) ? readdirSync(sessionsDir).filter((n) => n.endsWith('.handoffdue')) : []) {
+    const id = f.slice(0, -'.handoffdue'.length);
+    const file = path.join(sessionsDir, f);
+    try {
+      const due = JSON.parse(readFileSync(file, 'utf8')) as { at: string; cwd: string; note?: string };
+      const age = now - Date.parse(due.at);
+      if (age < HANDOFF_RETRY_AFTER_MS) continue;
+      // Handed off already, no longer the project, or long ago: nothing to retry.
+      if (!(age < HANDOFF_STALE_MS) || existsSync(path.join(sessionsDir, `${id}.handedoff`)) || !existsSync(path.join(sessionsDir, `${id}.project`))) {
+        rmSync(file, { force: true });
+        continue;
+      }
+      lines.push(`retried: ${await (opts.run ?? runHandoff)(id, { cwd: due.cwd, note: due.note, sessionsDir })}`);
+    } catch (err) {
+      lines.push(`#${id.slice(0, 4)} failed, next round again (${String(err instanceof Error ? err.message : err).split('\n')[0]})`);
+    }
+  }
+  return lines;
 }
 
 /** The context of a transcript's last model call (what resuming it re-reads first), 0 when unknown. */

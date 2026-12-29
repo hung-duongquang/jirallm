@@ -392,6 +392,9 @@ function handoffDue(id) {
     const asked = Date.parse(readFileSync(ask, 'utf8'));
     const note = noteOf(id);
     if (!(statSync(path.join(cwd, note)).mtimeMs > asked)) return false;
+    // Kept until the new session is started: the detached command can be lost (2026-12-29: it ran in the second
+    // `jirallm upgrade` replaced the CLI, and the project stood still, its timers deleted). The watch retries.
+    writeFileSync(path.join(sessionsDir, `${id}.handoffdue`), JSON.stringify({ at: new Date().toISOString(), cwd, note }));
     rmSync(ask, { force: true });
     jirallmDetached(['handoff', id, '--cwd', cwd, '--note', note]);
     return true;

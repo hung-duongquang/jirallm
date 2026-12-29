@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A pinned project no longer stands still when its handoff command is lost (an upgrade replacing the CLI at that
+  moment): the stop hook records the request and the next `watch` round starts the new session.
 - Get back to work and the restore after a start bring back a pinned project that an earlier shutdown stopped (up
   to 3 days ago), not only one open at the very last shutdown: after several restarts in a row it stayed closed.
 - A session heartbeat file a power cut left full of null bytes no longer makes the session count as never open.
