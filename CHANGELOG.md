@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Get back to work and the restore after a start bring back a pinned project that an earlier shutdown stopped (up
+  to 3 days ago), not only one open at the very last shutdown: after several restarts in a row it stayed closed.
+- A session heartbeat file a power cut left full of null bytes no longer makes the session count as never open.
+
 ### Performance
 
 - The scheduled `watch` no longer reads a week of transcripts again every minute (3.4 GB a run here): the parsed

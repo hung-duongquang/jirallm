@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeResumeArgs, claudeResumeCommand, COMPOUND_LABEL, isRunning, remoteControlName, runResume, LAST_OPEN_WINDOW_MS, lastOpenIds, openSessions, parseJsonc, TASK_DETAIL, terminalCommand, writeVsCodeTasks, type OpenSession } from './resume.js';
+import { aliveAtOf, PROJECT_LEFT_OPEN_MS, projectLeftOpen, claudeResumeArgs, claudeResumeCommand, COMPOUND_LABEL, isRunning, remoteControlName, runResume, LAST_OPEN_WINDOW_MS, lastOpenIds, openSessions, parseJsonc, TASK_DETAIL, terminalCommand, writeVsCodeTasks, type OpenSession } from './resume.js';
 
 let dir: string;
 let sessions: string;
@@ -78,6 +78,30 @@ describe('lastOpenIds', () => {
     expect([...lastOpenIds(list, (id) => id === 'runs')!].sort()).toEqual(['a', 'b']);
     // Before any heartbeat (an older plugin): unknown, every marked session counts.
     expect(lastOpenIds(list.filter((s) => s.id === 'old-plugin'), () => false)).toBeUndefined();
+  });
+});
+
+describe('projectLeftOpen', () => {
+  const now = Date.now();
+  const mark = (id: string, ext: string, text = 'x') => writeFileSync(path.join(sessions, `${id}.${ext}`), text);
+
+  it('keeps a pinned project an earlier shutdown stopped, not one that ended, was handed off or rests for days', () => {
+    for (const id of ['bike', 'ticket', 'moved', 'rested', 'ended']) {
+      session(id);
+      mark(id, 'alive', String(now - (id === 'rested' ? PROJECT_LEFT_OPEN_MS + 60_000 : 15 * 3600_000)));
+      if (id !== 'ticket') mark(id, 'project');
+    }
+    mark('moved', 'handedoff');
+    rmSync(path.join(sessions, 'ended.open'));
+    expect(['bike', 'ticket', 'moved', 'rested', 'ended'].filter((id) => projectLeftOpen(id, sessions, now))).toEqual(['bike']);
+  });
+
+  it("takes the file's time for a heartbeat a power cut left as null bytes", () => {
+    mark('cut', 'alive', '\0'.repeat(13));
+    const t = new Date(now - 3600_000);
+    utimesSync(path.join(sessions, 'cut.alive'), t, t);
+    expect(Math.abs(aliveAtOf('cut', sessions) - t.getTime())).toBeLessThan(1000);
+    expect(aliveAtOf('never', sessions)).toBe(0);
   });
 });
 

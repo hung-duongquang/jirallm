@@ -1,7 +1,7 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMarkedOpen, isRunning, lastOpenIds } from './resume.js';
+import { aliveAtOf, isMarkedOpen, isRunning, lastOpenIds, projectLeftOpen } from './resume.js';
 import { sessionTriage, type Triage } from './sessionTriage.js';
 import { sessionKeys } from './statusLine.js';
 import { deliveryAckPath, deliveryLogPath, pendingCounts, readAck, readDeliveries, type Delivery } from './watch.js';
@@ -341,7 +341,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     const live = (monitor || now - wrote < LIVE_MS) && (wrote > 0 || log.length > 0);
     const reopen = wrote > 0 && isMarkedOpen(id, sessionsDir);
     const running = isRunning(id, sessionsDir);
-    const aliveAt = Number(read(path.join(sessionsDir, `${id}.alive`))) || 0;
+    const aliveAt = aliveAtOf(id, sessionsDir);
     const pinned = existsSync(projectFile(id, sessionsDir));
     // A pinned project stays listed however long it rests.
     if (!live && !reopen && !pinned && (!log.length || last < cutoff)) continue;
@@ -381,7 +381,7 @@ export function claudeSessions(outputDir: string, days = 7, sessionsDir = path.j
     marked.map((s) => ({ id: s.id, cwd: '', title: '', lastActivity: 0, aliveAt: s.aliveAt })),
     (id) => !!out.find((s) => s.id === id)?.running
   );
-  for (const s of marked) s.lastOpen = !s.running && (last ? last.has(s.id) : true);
+  for (const s of marked) s.lastOpen = !s.running && (last ? last.has(s.id) || projectLeftOpen(s.id, sessionsDir, now) : true);
   return out.sort((a, b) => Number(b.live) - Number(a.live) || b.lastActivity.localeCompare(a.lastActivity));
 }
 

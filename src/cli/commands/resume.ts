@@ -102,7 +102,7 @@ export function openSessions(sessionsDir = defaultSessionsDir(), maxDays = MAX_A
       continue;
     }
     const title = shownTitle(transcript) || read(path.join(sessionsDir, `${id}.title`)) || firstPrompt(transcript) || id.slice(0, 8);
-    const alive = Number(read(path.join(sessionsDir, `${id}.alive`))) || 0;
+    const alive = aliveAtOf(id, sessionsDir);
     out.push({ id, cwd, title, lastActivity: wrote, ...(alive && { aliveAt: alive }) });
   }
   return out.sort((a, b) => a.lastActivity - b.lastActivity);
@@ -120,6 +120,30 @@ export function lastOpenIds(sessions: OpenSession[], running: (id: string) => bo
   if (!down.length) return undefined;
   const newest = Math.max(...down.map((s) => s.aliveAt!));
   return new Set(down.filter((s) => s.aliveAt! >= newest - LAST_OPEN_WINDOW_MS).map((s) => s.id));
+}
+
+/**
+ * When the session's monitor last ran, 0 when unknown. A power cut leaves the file it was writing full of null
+ * bytes (2026-12-28: six sessions counted as never open after a freeze): then the file's own time counts.
+ */
+export function aliveAtOf(id: string, sessionsDir = defaultSessionsDir()): number {
+  const file = path.join(sessionsDir, `${id}.alive`);
+  const text = read(file);
+  return Number(text) || (text ? mtime(file) : 0);
+}
+
+/** A pinned project left open this long ago still comes back. */
+export const PROJECT_LEFT_OPEN_MS = 3 * 24 * 3600_000;
+
+/**
+ * Whether a pinned project never ended (/exit drops the open mark; a handed-off one goes on elsewhere), whichever
+ * shutdown stopped it. lastOpenIds knows only the last one: with three restarts in 40 minutes (2026-12-28) the
+ * bike sale project came back from the first, stopped at the second, and was "closed earlier" from the third on,
+ * so neither the restore after a start nor Get back to work the next morning opened it and its timers stayed dead.
+ */
+export function projectLeftOpen(id: string, sessionsDir = defaultSessionsDir(), now = Date.now()): boolean {
+  const has = (ext: string) => existsSync(path.join(sessionsDir, `${id}.${ext}`));
+  return has('project') && isMarkedOpen(id, sessionsDir) && !has('handedoff') && now - aliveAtOf(id, sessionsDir) < PROJECT_LEFT_OPEN_MS;
 }
 
 /** Drops a session from the ones brought back. */
@@ -418,7 +442,7 @@ export async function runResume(id: string | undefined, opts: ResumeOptions): Pr
     if (!list.length) return console.log('No Claude sessions left open.');
     const last = lastOpenIds(list, (s) => isRunning(s, sessionsDir));
     if (opts.last) {
-      const down = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id)));
+      const down = list.filter((s) => !isRunning(s.id, sessionsDir) && (!last || last.has(s.id) || projectLeftOpen(s.id, sessionsDir)));
       // Only what needs you or is in progress, unless --all: news for the others reopens them (closed-sessions toast).
       const judged = down.map((s) => ({ s, t: verdictOf(s, opts, sessionsDir) }));
       const due = judged.filter((j) => opts.all || KEEP.has(j.t.verdict) || pinned(j.s.id)).map((j) => j.s);
@@ -442,7 +466,7 @@ ${close} running session(s) can be closed (/exit): nothing is lost, and news for
   }
   if (opts.ifLast) {
     const last = lastOpenIds(openSessions(sessionsDir), (s) => isRunning(s, sessionsDir));
-    if (last && !last.has(id)) {
+    if (last && !last.has(id) && !projectLeftOpen(id, sessionsDir)) {
       console.log(`Session ${id} was not open at the last shutdown, so it is not resumed (without --if-last it is).`);
       return;
     }
