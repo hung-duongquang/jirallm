@@ -185,6 +185,17 @@ export async function runSlackDraft(url: string, text: string | undefined, opts:
   const body = mentions?.text ?? typed;
   const { id, updated } = await drafts.save(dest, body);
   rememberDraft(process.env.CLAUDE_CODE_SESSION_ID, id);
+  // The session follows the thread it drafted into, so the answer to what the user sends comes back to it: a reply
+  // drafted into a thread the session did not follow never reached it (2026-12-30, a PR session asking about CI).
+  const session = process.env.CLAUDE_CODE_SESSION_ID;
+  if (dest.thread_ts && session) {
+    try {
+      const { runFollow } = await import('./follows.js');
+      await runFollow([slackMessageUrl({ ...link, ts: dest.thread_ts, threadTs: undefined })], { session, outputDir: path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), 'jira-export') });
+    } catch {
+      // Following is a bonus; the draft is saved.
+    }
+  }
   console.log(toSlackText(body));
   if (mentions?.tagged.length) console.log(`\nTagged: ${mentions.tagged.join(', ')}`);
   if (mentions?.unknown.length) console.log(`\nNot tagged (no one by that name in this conversation, or more than one): @${mentions.unknown.join(', @')}. Write <@U…> with their Slack user id to tag them.`);
