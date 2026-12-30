@@ -150,6 +150,16 @@ const transcriptOf = (id: string) => findTranscript(id);
 export type HandoffOptions = { cwd: string; note?: string; /** The old session is not running: no note update was asked, nothing to close. */ cold?: boolean; sessionsDir?: string; closeAfterMs?: number; open?: (uri: string) => void; newId?: string; /** The old session's background tasks still running (runningBackgroundTasks). */ background?: (id: string) => string[] };
 
 /** Starts the new session and closes the old one; returns what it did. */
+/** `jirallm handoff:keep`: no handoff ask for this session for `hours` (hooks/stop.mjs keptUntil). */
+export function keepSession(session: string | undefined, hours: number, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): string {
+  if (!session || !SESSION_ID.test(session)) throw new Error('No session: pass --session <id> (inside Claude Code, $CLAUDE_CODE_SESSION_ID names it).');
+  const h = Number.isFinite(hours) && hours > 0 ? Math.min(hours, 72) : 4;
+  const until = new Date(now + h * 3600_000);
+  writeFileSync(path.join(sessionsDir, `${session}.keep`), until.toISOString());
+  rmSync(path.join(sessionsDir, `${session}.handoff`), { force: true });
+  return `Staying in this session until ${until.toLocaleString()}: Claude Code compacts the conversation when it fills up; the handoff question comes back after that.`;
+}
+
 export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<string> {
   if (!SESSION_ID.test(oldId)) throw new Error(`Not a session id: ${oldId}`);
   const cwd = path.resolve(opts.cwd);

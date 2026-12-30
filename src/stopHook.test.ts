@@ -301,6 +301,17 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
     expect(stop('Published the article.', 180_000)).toBe('');
   }, 90_000);
 
+  it('lets the session choose: after handoff:keep it is not asked, and a note it writes starts nothing', () => {
+    const { folder, sessions, stop, called } = setup();
+    expect(JSON.parse(stop('Published the article.', 180_000)).reason).toMatch(/Choose how to go on.*handoff:keep/);
+    writeFileSync(path.join(sessions, 's1.keep'), new Date(Date.now() + 3600_000).toISOString());
+    writeFileSync(path.join(folder, 'HANDOFF.md'), 'edited for another reason');
+    expect(stop('Kept going.', 183_000, true)).toBe('');
+    expect(called()).toBe('');
+    expect(existsSync(path.join(sessions, 's1.handoff'))).toBe(false);
+    expect(stop('Published another.', 190_000)).toBe('');
+  }, 90_000);
+
   it('does not hand off while overdrive is on: compaction carries the session on', () => {
     const { root, stop } = setup();
     mkdirSync(path.join(root, '.config', 'jirallm'), { recursive: true });

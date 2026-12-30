@@ -788,6 +788,20 @@ program
   });
 
 program
+  .command('handoff:keep')
+  .description('A pinned project session stays and lets Claude Code compact the conversation instead of handing off to a fresh session; the session itself decides when the stop hook asks')
+  .option('--for <hours>', 'How long before the stop hook asks again', '4')
+  .option('--session <id>', 'The session (default: $CLAUDE_CODE_SESSION_ID)')
+  .action(async (opts: { for: string; session?: string }) => {
+    try {
+      const { keepSession } = await import('./commands/handoff.js');
+      console.log(keepSession(opts.session ?? process.env.CLAUDE_CODE_SESSION_ID, Number(opts.for)));
+    } catch (err) {
+      exitOnError(err);
+    }
+  });
+
+program
   .command('unfollow [targets...]')
   .description('Stop a Claude Code session following a Slack thread (and the channel below it), a PR or an Actions run: a link pasted only to discuss it, or a topic that moved on. Finished PRs, runs and quiet "below" windows are dropped by watch on its own. Without targets: list what the session follows')
   .option('--session <id>', 'Claude Code session (default: $CLAUDE_CODE_SESSION_ID)')

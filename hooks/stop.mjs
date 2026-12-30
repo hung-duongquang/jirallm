@@ -383,11 +383,28 @@ function noteOf(id, entries) {
   return HANDOFF_NOTE.test(note) ? note : 'HANDOFF.md';
 }
 
+/**
+ * The session chose to stay and let Claude Code's compaction carry it on (`jirallm handoff:keep` writes
+ * `<id>.keep` with an end time): no handoff ask until then. The user wanted the session to pick its mode
+ * itself (2026-12-30): a fresh session suits a long project, compaction a task close to done.
+ */
+export function keptUntil(id, dir = sessionsDir, now = Date.now()) {
+  try {
+    return now < Date.parse(readFileSync(path.join(dir, `${id}.keep`), 'utf8').trim());
+  } catch {
+    return false;
+  }
+}
+
 /** Second stop: the handoff note written since the ask → the new session starts. True when it did. */
 function handoffDue(id) {
   const ask = path.join(sessionsDir, `${id}.handoff`);
   const cwd = projectCwd();
   if (!id || !cwd || !existsSync(ask)) return false;
+  if (keptUntil(id)) {
+    rmSync(ask, { force: true });
+    return false;
+  }
   try {
     const asked = Date.parse(readFileSync(ask, 'utf8'));
     const note = noteOf(id);
@@ -409,7 +426,7 @@ function askHandoff(id, entries, pending) {
   if (!existsSync(path.join(sessionsDir, `${id}.project`)) || existsSync(path.join(sessionsDir, `${id}.handedoff`))) return false;
   const cwd = projectCwd();
   const tokens = contextTokens(entries);
-  if (!cwd || tokens < HANDOFF_TOKENS || overdriveOn(cwd)) return false;
+  if (!cwd || tokens < HANDOFF_TOKENS || overdriveOn(cwd) || keptUntil(id)) return false;
   const ask = path.join(sessionsDir, `${id}.handoff`);
   try {
     if (Date.now() - Date.parse(readFileSync(ask, 'utf8')) < HANDOFF_RETRY_MS) return false;
@@ -423,13 +440,15 @@ function askHandoff(id, entries, pending) {
     JSON.stringify({
       decision: 'block',
       reason:
-        `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it, so the project moves to a fresh session now. ` +
-        `Bring ${note} in ${cwd} up to date (this project's handoff note; another HANDOFF*.md there belongs to another project: leave it alone) so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
+        `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it. Choose how to go on, yourself (do not ask the user): ` +
+        'A) a fresh session, best for work that goes on for hours or days: a written note carries state without the drift of compacting again and again. ' +
+        'B) stay here and let Claude Code compact the conversation when it fills up, best when the current task is nearly done, or when it depends on live context a note would lose (a half-done edit, a browser page you are driving, a running process you watch): run `jirallm handoff:keep` (`--for <hours>`, default 4), say in one line why, and carry on; you are asked again after that. ' +
+        `For A: bring ${note} in ${cwd} up to date (this project's handoff note; another HANDOFF*.md there belongs to another project: leave it alone) so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
         'the current state, what is in flight or waiting on someone, and the next steps. Drop history the next session does not need; keep it under ~3,000 words. ' +
         'List in it every timer this session runs (CronCreate jobs, /loop, ScheduleWakeup): prompt and schedule, so the new session sets them up again. ' +
         'Write it with one Write or Edit, then delete those timers here (CronDelete each job; stop a /loop), so they do not run twice should this session stay open. ' +
         'End your turn with one line saying the handoff note is ready. jirallm then starts the new session and closes this one. ' +
-        'Do not start new work in this turn.',
+        'For A, do not start new work in this turn.',
     })
   );
   return true;
