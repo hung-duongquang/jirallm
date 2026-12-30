@@ -184,7 +184,7 @@ export async function runSlackDraft(url: string, text: string | undefined, opts:
   const mentions = /(^|[^\w<@])@\p{L}/u.test(typed) ? replaceMentions(typed, await mentionCandidates(slack, link.channel, dest.thread_ts)) : undefined;
   const body = mentions?.text ?? typed;
   const { id, updated } = await drafts.save(dest, body);
-  rememberDraft(process.env.CLAUDE_CODE_SESSION_ID, id);
+  rememberDraft(process.env.CLAUDE_CODE_SESSION_ID, id, SESSIONS_DIR, { workspace: link.workspace, channel: link.channel, text: body });
   // The session follows the thread it drafted into, so the answer to what the user sends comes back to it: a reply
   // drafted into a thread the session did not follow never reached it (2026-12-30, a PR session asking about CI).
   const session = process.env.CLAUDE_CODE_SESSION_ID;
@@ -206,8 +206,23 @@ const SESSIONS_DIR = path.join(os.tmpdir(), 'jirallm-sessions');
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The drafts a session saved (`<id>.drafts`), so the watch knows when the user sent them. */
-export function rememberDraft(session: string | undefined, draftId: string, sessionsDir = SESSIONS_DIR): void {
+export type DraftInfo = { workspace: string; channel: string; text: string; at?: number };
+
+/** What a draft says and where, so the watch finds the message once the user sent it (`<id>.draftinfo`). */
+const draftInfoFile = (session: string, sessionsDir: string) => path.join(sessionsDir, `${session}.draftinfo`);
+
+export function rememberDraft(session: string | undefined, draftId: string, sessionsDir = SESSIONS_DIR, info?: DraftInfo): void {
   if (!session || !SESSION_ID.test(session) || !/^\w{1,40}$/.test(draftId)) return;
+  if (info) {
+    try {
+      const file = draftInfoFile(session, sessionsDir);
+      const all = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, DraftInfo>) : {};
+      all[draftId] = { ...info, text: info.text.slice(0, 200), at: Date.now() };
+      writeFileSync(file, JSON.stringify(all));
+    } catch {
+      // Only for following the sent message.
+    }
+  }
   const file = path.join(sessionsDir, `${session}.drafts`);
   let ids: string[] = [];
   try {
@@ -228,7 +243,12 @@ export function rememberDraft(session: string | undefined, draftId: string, sess
  * session follows never came back as "(all by me)", and the To-do stayed after the user sent it
  * (2026-12-23, #b9a7). Returns the sessions cleared.
  */
-export async function settleSentDrafts(drafts: Pick<SlackDrafts, 'activeIds'>, sessionsDir = SESSIONS_DIR): Promise<string[]> {
+/**
+ * `sent`: called for each draft that left the Drafts, with what it said and where. The user may send it
+ * somewhere else than drafted (a reply drafted in a thread went out as a new message), and the answers to
+ * it then never reached the session (2026-12-30): the watch finds the message and has the session follow it.
+ */
+export async function settleSentDrafts(drafts: Pick<SlackDrafts, 'activeIds'>, sessionsDir = SESSIONS_DIR, sent?: (session: string, info: DraftInfo) => Promise<void>): Promise<string[]> {
   let files: string[];
   try {
     files = readdirSync(sessionsDir).filter((f) => f.endsWith('.drafts'));
@@ -249,6 +269,18 @@ export async function settleSentDrafts(drafts: Pick<SlackDrafts, 'activeIds'>, s
     }
     const left = ids.filter((id) => active.has(id));
     if (left.length === ids.length && ids.length) continue;
+    try {
+      const infoFile = draftInfoFile(session, sessionsDir);
+      const infos = existsSync(infoFile) ? (JSON.parse(readFileSync(infoFile, 'utf8')) as Record<string, DraftInfo>) : {};
+      for (const id of ids.filter((i) => !active.has(i))) {
+        if (infos[id] && sent) await sent(session, infos[id]).catch(() => undefined);
+        delete infos[id];
+      }
+      if (Object.keys(infos).length) writeFileSync(infoFile, JSON.stringify(infos));
+      else rmSync(infoFile, { force: true });
+    } catch {
+      // Following the sent message is a bonus.
+    }
     if (left.length) writeFileSync(file, JSON.stringify(left));
     else rmSync(file, { force: true });
     let asks = '';

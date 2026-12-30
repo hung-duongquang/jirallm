@@ -1438,7 +1438,17 @@ export async function runWatch(opts: WatchOptions): Promise<void> {
             // Drafts sessions saved that the user has sent: their "it is in your Drafts" questions are done.
             try {
               const d = await import('./slackDraft.js');
-              const done = await d.settleSentDrafts(new d.SlackDrafts(client));
+              const done = await d.settleSentDrafts(new d.SlackDrafts(client), undefined, async (session, info) => {
+                // The sent message, wherever the user sent it in that conversation: its thread is followed.
+                const norm = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+                const want = norm(info.text);
+                if (!want) return;
+                const oldest = String(((info.at ?? Date.now() - 86_400_000) - 60_000) / 1000);
+                const found = await (await import('./slackSent.js')).findSentMessage(client, info.channel, want, oldest, norm);
+                if (!found) return;
+                const { runFollow } = await import('./follows.js');
+                await runFollow([`https://${info.workspace}.slack.com/archives/${info.channel}/p${found.replace('.', '')}`], { session, outputDir });
+              });
               if (done.length && !opts.quiet) console.log(`${stamp} sent draft(s): cleared the question of ${done.map((s) => '#' + s.slice(0, 4)).join(', ')}`);
             } catch {
               // Next round (drafts need the browser token).
