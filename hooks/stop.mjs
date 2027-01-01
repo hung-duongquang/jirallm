@@ -132,7 +132,10 @@ export function questionOf(reply) {
     .join(' ')
     // A one-word quote ("go", "yes") is the word to answer with, not quoted speech: it stays.
     .replace(/```[\s\S]*?```|`[^`]*`|\*"[^"\n]*"\*|"[^"\n]*\s[^"\n]*"|“[^”\n]*\s[^”\n]*”/g, ' ')
-    .replace(/\s+/g, ' ');
+    // A list item is its own line: "Still waiting for you:" above it is not part of its question.
+    .replace(/[ \t]*\n[ \t]*(?=[-*•]\s|\d+[.)]\s)/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n(?![-*•]\s|\d+[.)]\s) ?/g, ' ');
   // A dot inside a word (Next.js, v1.2, e.g.) does not end the sentence: "Have you built … Next.js App
   // Router?" reached the phone as "js App Router?" (2026-12-23).
   // A question someone else asked, reported ("Phuong asked about …: has the care program …?"), is not
@@ -142,7 +145,9 @@ export function questionOf(reply) {
   // 2026-12-22, the side-income ramp cycle); only an explicit ask below still counts.
   const background = BACKGROUND.test(text);
   const asked = background ? [] : tail.match(/(?:[^.!?\n]|[.!](?=\S))*\?/g)?.filter((q) => !REPORTED.test(q) && !FOR_OTHER.test(q));
-  if (asked?.length) return asked.at(-1).trim();
+  // Several questions at the end ("- **Film 42:** is the voice ok? - **Story 47:** good or boring?"): all of them, as
+  // the notice named only the last and the first was never seen (2027-01-01, side-income's voice question).
+  if (asked?.length) return asked.slice(-3).map((q) => q.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean).join(' · ');
   const waits = /[^.!\n]*\b(?:waiting (?:for|on) your (?:go|answer|ok|decision)|shall I|should I|want me to|your call|say ["“']?(?:go|yes|ok)["”']? (?:and I|to (?:start|go ahead|proceed))|give me (?:the|a) go|(?:waiting|wait) for you to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge)|(?:you still need|it's up to you|only you can) to (?:press|click|send|review|approve|sign|confirm|run|check|answer|reply|merge))\b[^.!\n]*/i.exec(tail);
   if (waits) return waits[0].trim();
   // A request the user has to act on before Claude can go on, anywhere in the reply (a summary often
@@ -285,20 +290,31 @@ function noteQuestion(started = '', pending = []) {
     }
     return;
   }
-  const short = question.length > 200 ? `${question.slice(0, 199)}…` : question;
   let before = '';
   let phone = [];
+  let open = [];
   try {
     const old = JSON.parse(readFileSync(file, 'utf8'));
     before = old.text ?? '';
     phone = Array.isArray(old.phone) ? old.phone : [];
+    open = Array.isArray(old.open) ? old.open : before ? [before] : [];
   } catch {
     // No question pending before.
   }
+  // A new question does not settle an older one the user has not answered yet (their prompt removes the file):
+  // side-income asked about film 42's voice, then about two other films within minutes, and each notice replaced
+  // the one before, so the voice question was gone from the To-do list before the user looked (2027-01-01).
+  // The older ones stay listed after the new ones (at most four in all); one asked again is listed once.
+  const key = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 40);
+  const asked = question.split(' · ');
+  const still = open.filter((q) => key(q) && !asked.some((a) => key(a) === key(q)));
+  const items = [...asked, ...still].slice(0, 4);
+  const joined = items.join(' · ');
+  const short = joined.length > 300 ? `${joined.slice(0, 299)}…` : joined;
   // Claude is blocked here: always a toast (the user may have moved to another terminal right after
   // prompting), once per question; the same question again keeps its time.
   if (before === short) return;
-  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short }));
+  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), text: short, open: items }));
   // A new question replaces the old one: so does its phone reminder in Slack's To-do (Later) list.
   const done = phone.filter((p) => /^\w{1,40}$/.test(p));
   if (done.length) jirallmDetached(['asks', '--done', ...done]);

@@ -43,6 +43,14 @@ describe('stop hook: a session waiting on the user', () => {
     expect(asks).not.toMatch(/Could you keep/);
   });
 
+  it('names every question a reply ends on, and keeps an unanswered older one', () => {
+    const two = 'Round 2 is rendering.\n\nStill waiting for you:\n- **Film 42:** are the voice and music ok?\n- **Story 47:** good or boring?';
+    expect(run(two, 'go')).toBe('**Film 42:** are the voice and music ok? · **Story 47:** good or boring?');
+    expect(run('Which opening do you want: 1, 2 or 3?', '<task-notification> x', 'Are the voice and music in film 42 ok?')).toBe('Which opening do you want: 1, 2 or 3? · Are the voice and music in film 42 ok?');
+    // Asked again: listed once.
+    expect(run('Are the voice and music in film 42 ok?', 'go', 'Are the voice and music in film 42 ok?')).toBe('Are the voice and music in film 42 ok?');
+  });
+
   it('keeps a question whole across a dot inside a word', () => {
     expect(run('No Next.js on your CV.\n\nHave you built a real project with the Next.js App Router?', 'go')).toBe('Have you built a real project with the Next.js App Router?');
   });
