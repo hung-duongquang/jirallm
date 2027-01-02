@@ -15,6 +15,7 @@ import path from 'node:path';
 import { isDayOff, readDaysOff } from './dayOff.js';
 import { modelAdvice, readUsageScreen } from './modelAdvice.js';
 import { expectedOnHours, patternLines, presenceFile, presenceProfile, PRESENCE_DAYS, readPresence } from './presence.js';
+import { userActiveLine } from './userActive.js';
 import { workloadFactor } from './workload.js';
 
 const DAY_MS = 24 * 3600_000;
@@ -1199,6 +1200,12 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
     const g = gate(folder);
     // The level for the project's timers: ramp (spare room this week), normal, or hold.
     console.log(g.line);
+    // The user is prompting in this session right now: the timer's round waits (exit 2, as when over).
+    const active = userActiveLine(process.env.CLAUDE_CODE_SESSION_ID);
+    if (active) {
+      console.log(active);
+      return 2;
+    }
     if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) {
       console.log(headroom(folder, { cpu: cpuBusy() }).line);
       // Which model the ramp work should use: one whose own weekly allowance is spare (the /usage screen).
