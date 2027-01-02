@@ -790,7 +790,7 @@ program
 program
   .command('handoff:keep')
   .description('A pinned project session stays and lets Claude Code compact the conversation instead of handing off to a fresh session; the session itself decides when the stop hook asks')
-  .option('--for <hours>', 'How long before the stop hook asks again', '4')
+  .option('--for <hours>', 'How long before the stop hook asks again', '1')
   .option('--session <id>', 'The session (default: $CLAUDE_CODE_SESSION_ID)')
   .action(async (opts: { for: string; session?: string }) => {
     try {

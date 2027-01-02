@@ -16,6 +16,7 @@ import { isDayOff, readDaysOff } from './dayOff.js';
 import { modelAdvice, readUsageScreen } from './modelAdvice.js';
 import { expectedOnHours, patternLines, presenceFile, presenceProfile, PRESENCE_DAYS, readPresence } from './presence.js';
 import { userActiveLine } from './userActive.js';
+import { capForUserWaits, staleUserTasks } from './userWaits.js';
 import { workloadFactor } from './workload.js';
 
 const DAY_MS = 24 * 3600_000;
@@ -1207,7 +1208,7 @@ export function runUsage(opts: { project?: string; all?: boolean; days?: string;
       return 2;
     }
     if (!g.over && readBudgets().caps[folderKey(folder)]?.pace) {
-      console.log(headroom(folder, { cpu: cpuBusy() }).line);
+      console.log(capForUserWaits(headroom(folder, { cpu: cpuBusy() }).line, staleUserTasks(folder)));
       // Which model the ramp work should use: one whose own weekly allowance is spare (the /usage screen).
       console.log(modelAdvice(readUsageScreen(), readLimitSamples().at(-1)?.weekResets).line);
     }

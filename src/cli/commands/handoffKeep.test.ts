@@ -14,6 +14,8 @@ describe('handoff:keep', () => {
     expect(existsSync(path.join(dir, `${id}.handoff`))).toBe(false);
     expect(Date.parse(readFileSync(path.join(dir, `${id}.keep`), 'utf8'))).toBe(now + 2 * 3600_000);
     keepSession(id, Number('x'), dir, now);
+    expect(Date.parse(readFileSync(path.join(dir, `${id}.keep`), 'utf8'))).toBe(now + 3600_000);
+    keepSession(id, 24, dir, now);
     expect(Date.parse(readFileSync(path.join(dir, `${id}.keep`), 'utf8'))).toBe(now + 4 * 3600_000);
     expect(() => keepSession(undefined, 2, dir)).toThrow(/No session/);
   });

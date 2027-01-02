@@ -332,7 +332,13 @@ function noteQuestion(started = '', pending = []) {
  * once to bring HANDOFF.md up to date; the stop after that, with HANDOFF.md newer than the ask, runs
  * `jirallm handoff`. JIRALLM_HANDOFF_TOKENS sets the size (0: never).
  */
-const HANDOFF_TOKENS = Number(process.env.JIRALLM_HANDOFF_TOKENS ?? 150_000);
+const HANDOFF_TOKENS = Number(process.env.JIRALLM_HANDOFF_TOKENS ?? 110_000);
+/**
+ * Past this size `jirallm handoff:keep` no longer holds the ask (2027-01-02 audit): the side project chose to
+ * stay eight times in one day and ran 658 of 764 turns above 150k tokens, up to 367k, each re-reading all of it.
+ * 63% of its main turns in 16 Dec-2 Jan were above 150k; a fresh session costs ~0.3M units to start.
+ */
+export const KEEP_MAX_TOKENS = Math.max(HANDOFF_TOKENS, 180_000);
 const HANDOFF_RETRY_MS = 2 * 3600_000;
 
 /**
@@ -442,7 +448,10 @@ function askHandoff(id, entries, pending) {
   if (!existsSync(path.join(sessionsDir, `${id}.project`)) || existsSync(path.join(sessionsDir, `${id}.handedoff`))) return false;
   const cwd = projectCwd();
   const tokens = contextTokens(entries);
-  if (!cwd || tokens < HANDOFF_TOKENS || overdriveOn(cwd) || keptUntil(id)) return false;
+  const tooBig = tokens >= KEEP_MAX_TOKENS;
+  if (!cwd || tokens < HANDOFF_TOKENS || overdriveOn(cwd) || (!tooBig && keptUntil(id))) return false;
+  // Too big to stay: the keep ends here, so handoffDue does not drop the ask again.
+  if (tooBig) rmSync(path.join(sessionsDir, `${id}.keep`), { force: true });
   const ask = path.join(sessionsDir, `${id}.handoff`);
   try {
     if (Date.now() - Date.parse(readFileSync(ask, 'utf8')) < HANDOFF_RETRY_MS) return false;
@@ -456,9 +465,11 @@ function askHandoff(id, entries, pending) {
     JSON.stringify({
       decision: 'block',
       reason:
-        `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it. Choose how to go on, yourself (do not ask the user): ` +
-        'A) a fresh session, best for work that goes on for hours or days: a written note carries state without the drift of compacting again and again. ' +
-        'B) stay here and let Claude Code compact the conversation when it fills up, best when the current task is nearly done, or when it depends on live context a note would lose (a half-done edit, a browser page you are driving, a running process you watch): run `jirallm handoff:keep` (`--for <hours>`, default 4), say in one line why, and carry on; you are asked again after that. ' +
+        (tooBig
+          ? `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens, past the ${Math.round(KEEP_MAX_TOKENS / 1000)}k where staying is still offered, and every step re-reads all of it: hand off now (A). `
+          : `jirallm: this conversation is ~${Math.round(tokens / 1000)}k tokens and every step re-reads all of it. Choose how to go on, yourself (do not ask the user): ` +
+            'A) a fresh session, best for work that goes on for hours or days: a written note carries state without the drift of compacting again and again. ' +
+            `B) stay here only to finish the task at hand, when it depends on live context a note would lose (a half-done edit, a browser page you are driving, a running process you watch): run \`jirallm handoff:keep\` (\`--for <hours>\`, default 1), say in one line why, and carry on; past ~${Math.round(KEEP_MAX_TOKENS / 1000)}k tokens the keep ends and the handoff is asked regardless. `) +
         `For A: bring ${note} in ${cwd} up to date (this project's handoff note; another HANDOFF*.md there belongs to another project: leave it alone) so a new session can carry on without this conversation: the goal, the user's rules and decisions (their words where it matters), ` +
         'the current state, what is in flight or waiting on someone, and the next steps. Drop history the next session does not need; keep it under ~3,000 words. ' +
         'List in it every timer this session runs (CronCreate jobs, /loop, ScheduleWakeup): prompt and schedule, so the new session sets them up again. ' +

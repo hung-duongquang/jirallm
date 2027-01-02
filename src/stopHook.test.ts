@@ -311,13 +311,19 @@ describe('stop hook: a pinned project hands off to a fresh session', () => {
 
   it('lets the session choose: after handoff:keep it is not asked, and a note it writes starts nothing', () => {
     const { folder, sessions, stop, called } = setup();
-    expect(JSON.parse(stop('Published the article.', 180_000)).reason).toMatch(/Choose how to go on.*handoff:keep/);
+    expect(stop('Published the article.', 100_000)).toBe('');
+    expect(JSON.parse(stop('Published the article.', 150_000)).reason).toMatch(/Choose how to go on.*handoff:keep/);
     writeFileSync(path.join(sessions, 's1.keep'), new Date(Date.now() + 3600_000).toISOString());
     writeFileSync(path.join(folder, 'HANDOFF.md'), 'edited for another reason');
-    expect(stop('Kept going.', 183_000, true)).toBe('');
+    expect(stop('Kept going.', 160_000, true)).toBe('');
     expect(called()).toBe('');
     expect(existsSync(path.join(sessions, 's1.handoff'))).toBe(false);
-    expect(stop('Published another.', 190_000)).toBe('');
+    expect(stop('Published another.', 170_000)).toBe('');
+    // Past 180k the keep ends: the handoff is asked with no choice left.
+    const reason = JSON.parse(stop('Published a third.', 185_000)).reason;
+    expect(reason).toMatch(/past the 180k where staying is still offered.*hand off now/);
+    expect(reason).not.toMatch(/Choose how to go on/);
+    expect(existsSync(path.join(sessions, 's1.keep'))).toBe(false);
   }, 90_000);
 
   it('does not hand off while overdrive is on: compaction carries the session on', () => {

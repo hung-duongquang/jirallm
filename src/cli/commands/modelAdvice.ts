@@ -71,11 +71,20 @@ export function readUsageScreen(opts: { now?: number; file?: string; run?: () =>
 export type ModelAdvice = { model?: string; line: string };
 
 /**
+ * With no model's own week spare, subagents used to start on Claude Code's default (Opus): 58% of the side
+ * project's 1,937 subagents in 16 Dec-2 Jan never named a model and took 607M of its 802M subagent units, most
+ * of it checks, judging and page reading (2027-01-02 audit). The line now names Sonnet and splits by task.
+ * `model` stays unset, so callers that run their own work (review prep) keep Claude Code's default.
+ */
+export const ROUTINE_MODEL = 'sonnet';
+const SPLIT = 'judging, scoring, fetching or reading pages on haiku; opus only for code and text that gets published';
+
+/**
  * The model for ramp work: one whose own weekly allowance is spare (well below an even pace), Fable first,
- * else Claude Code's default. `weekResets` comes from the recorded limits (the buckets share the reset).
+ * else Sonnet for subagents (ROUTINE_MODEL). `weekResets` comes from the recorded limits (the buckets share the reset).
  */
 export function modelAdvice(screen: UsageScreen | undefined, weekResets: string | undefined, now = Date.now()): ModelAdvice {
-  if (!screen || !Object.keys(screen.models).length) return { line: 'MODEL: default (no per-model week on the /usage screen)' };
+  if (!screen || !Object.keys(screen.models).length) return { line: `MODEL: ${ROUTINE_MODEL} (no per-model week on the /usage screen: subagents on ${ROUTINE_MODEL}, ${SPLIT})` };
   const resets = weekResets ? Date.parse(weekResets) : NaN;
   const elapsed = Number.isNaN(resets) ? undefined : weekElapsed(resets, now);
   const pace = elapsed === undefined ? undefined : 100 * elapsed * 0.9;
@@ -88,5 +97,5 @@ export function modelAdvice(screen: UsageScreen | undefined, weekResets: string 
       return { model: m, line: `MODEL: ${m} (its own week ${used}% used, ${paceText}: spare, so ramp work and subagents use ${m}; ${parts})` };
     }
   }
-  return { line: `MODEL: default (no model's own week is spare: ${parts}; ${paceText})` };
+  return { line: `MODEL: ${ROUTINE_MODEL} (no model's own week is spare: ${parts}; ${paceText}; subagents on ${ROUTINE_MODEL}, ${SPLIT})` };
 }

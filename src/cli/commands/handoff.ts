@@ -18,7 +18,7 @@ import { openJirallmWindow } from './resume.js';
 import { shownTitle } from './sessions.js';
 
 /** Context size (tokens) from which a pinned project hands off at the end of a turn. */
-export const HANDOFF_TOKENS = 150_000;
+export const HANDOFF_TOKENS = 110_000;
 /** The marks that make a session the project: they move to the new session. */
 const CARRIED = ['project', 'everystop', 'follow', 'note'] as const;
 /** A handoff note's file name: HANDOFF.md, or a project's own (HANDOFF-bike.md) when two share a folder. */
@@ -153,11 +153,12 @@ export type HandoffOptions = { cwd: string; note?: string; /** The old session i
 /** `jirallm handoff:keep`: no handoff ask for this session for `hours` (hooks/stop.mjs keptUntil). */
 export function keepSession(session: string | undefined, hours: number, sessionsDir = path.join(os.tmpdir(), 'jirallm-sessions'), now = Date.now()): string {
   if (!session || !SESSION_ID.test(session)) throw new Error('No session: pass --session <id> (inside Claude Code, $CLAUDE_CODE_SESSION_ID names it).');
-  const h = Number.isFinite(hours) && hours > 0 ? Math.min(hours, 72) : 4;
+  // At most 4 h (2027-01-02 audit: kept again and again, the side project ran all day at 150k-367k tokens).
+  const h = Number.isFinite(hours) && hours > 0 ? Math.min(hours, 4) : 1;
   const until = new Date(now + h * 3600_000);
   writeFileSync(path.join(sessionsDir, `${session}.keep`), until.toISOString());
   rmSync(path.join(sessionsDir, `${session}.handoff`), { force: true });
-  return `Staying in this session until ${until.toLocaleString()}: Claude Code compacts the conversation when it fills up; the handoff question comes back after that.`;
+  return `Staying in this session until ${until.toLocaleString()}: Claude Code compacts the conversation when it fills up; the handoff question comes back after that, or once the conversation passes ~180k tokens.`;
 }
 
 export async function runHandoff(oldId: string, opts: HandoffOptions): Promise<string> {
