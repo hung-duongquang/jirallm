@@ -93,7 +93,9 @@ export function modelAdvice(screen: UsageScreen | undefined, weekResets: string 
   const paceText = pace === undefined ? 'pace unknown' : `${(100 * elapsed!).toFixed(0)}% of the week's working hours gone`;
   for (const m of order) {
     const used = screen.models[m]!;
-    if (pace !== undefined ? used <= pace - MODEL_SPARE_MARGIN : used < 50) {
+    // Early in the week or over days off the pace is ~0, and Fable stood unused at 0% while subagents ran on the
+    // shared week (2027-01-02): a model whose own week is nearly untouched counts as spare either way.
+    if (pace !== undefined ? used <= Math.max(pace - MODEL_SPARE_MARGIN, MODEL_SPARE_MARGIN) : used < 50) {
       return { model: m, line: `MODEL: ${m} (its own week ${used}% used, ${paceText}: spare, so ramp work and subagents use ${m}; ${parts})` };
     }
   }

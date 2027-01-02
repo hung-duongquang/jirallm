@@ -27,6 +27,9 @@ describe('modelAdvice', () => {
     expect(modelAdvice(s, RESETS, NOW).model).toBe('fable');
     expect(modelAdvice(s, RESETS, NOW).line).toMatch(/^MODEL: fable \(its own week 4% used, 62% of the week's working hours gone/);
     expect(modelAdvice({ ...s, models: { fable: 50 } }, RESETS, NOW).model).toBeUndefined();
+    // No working hours gone yet (start of the week, days off): an untouched allowance is still spare.
+    expect(modelAdvice({ ...s, models: { fable: 0 } }, new Date(Date.now() + 7 * 86400_000).toISOString()).model).toBe("fable");
+    expect(modelAdvice({ ...s, models: { fable: 12 } }, new Date(Date.now() + 7 * 86400_000).toISOString()).model).toBeUndefined();
     expect(modelAdvice(undefined, RESETS, NOW).line).toMatch(/^MODEL: sonnet \(.*haiku.*opus only for code/);
     expect(modelAdvice({ ...s, models: { fable: 50 } }, RESETS, NOW).line).toMatch(/^MODEL: sonnet \(no model's own week is spare/);
   });
