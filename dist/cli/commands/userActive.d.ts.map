@@ -1,0 +1,1 @@
+{"version":3,"file":"userActive.d.ts","sourceRoot":"","sources":["../../../src/cli/commands/userActive.ts"],"names":[],"mappings":"AAGA,qEAAqE;AACrE,eAAO,MAAM,cAAc,QAAc,CAAC;AAI1C;;;;;GAKG;AACH,wBAAgB,cAAc,CAAC,UAAU,EAAE,MAAM,EAAE,SAAS,SAAY,GAAG,MAAM,CA+BhF;AAED,iFAAiF;AACjF,wBAAgB,cAAc,CAAC,OAAO,EAAE,MAAM,GAAG,SAAS,EAAE,GAAG,SAAa,EAAE,UAAU,SAAyC,GAAG,MAAM,CAKzI"}
